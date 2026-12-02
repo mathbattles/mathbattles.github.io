@@ -2,10 +2,38 @@ import { audioContext, sfxBus } from './audio/engine';
 
 /** Turns a typed function into TeX for the preview. Display only: never used for the math. */
 export function exprToTex(src: string): string {
+  // A parametric shot is two functions of t: shown as a pair.
+  if (src.includes(';')) {
+    const [a, b] = src.split(';');
+    return `\\left(${exprToTex(a ?? '')},\\; ${exprToTex(b ?? '')}\\right)`;
+  }
   let s = src.toLowerCase().replace(/\s+/g, '').replace(/,/g, '.');
+  // log_b(x) keeps its base as a subscript; other underscores are dropped.
+  s = s.replace(/log_(\d+(?:\.\d+)?)/g, 'logbase$1base');
   s = s.replace(/[\\{}$%&#_~]/g, '');
-  s = s.replace(/sqrt|sen|sin|cos|tan|tg|ln|log|exp|abs|pi|\*/g, (m) => {
+  // |x| bars become absolute value bars.
+  s = s.replace(/\|/g, '\\vert ');
+  s = s.replace(/logbase([\d.]+)base/g, '\\log_{$1}');
+  s = s.replace(/arcsin|arccos|arctan|asin|acos|atan|sinh|cosh|tanh|sqrt|sen|sin|cos|tan|tg|sec|csc|cot|ln|log(?!_)|exp|abs|floor|ceil|sign|sgn|theta|θ|pi|\*/g, (m) => {
     switch (m) {
+      case 'arcsin':
+      case 'asin': return '\\arcsin ';
+      case 'arccos':
+      case 'acos': return '\\arccos ';
+      case 'arctan':
+      case 'atan': return '\\arctan ';
+      case 'sinh': return '\\sinh ';
+      case 'cosh': return '\\cosh ';
+      case 'tanh': return '\\tanh ';
+      case 'sec': return '\\sec ';
+      case 'csc': return '\\csc ';
+      case 'cot': return '\\cot ';
+      case 'floor': return '\\operatorname{floor}';
+      case 'ceil': return '\\operatorname{ceil}';
+      case 'sign':
+      case 'sgn': return '\\operatorname{sgn}';
+      case 'theta':
+      case 'θ': return '\\theta ';
       case 'sqrt': return '\\operatorname{sqrt}';
       case 'sen':
       case 'sin': return '\\sin ';
@@ -49,10 +77,14 @@ export function exprToTex(src: string): string {
 }
 
 export function modeLabel(mode: string): string {
+  if (mode === 'polar') return 'r =';
+  if (mode === 'param') return '(x, y) =';
   return mode === 'ode1' ? "y' =" : mode === 'ode2' ? "y'' =" : 'y =';
 }
 
 export function modeName(mode: string): string {
+  if (mode === 'polar') return 'Polar r(θ)';
+  if (mode === 'param') return 'Parametric x(t), y(t)';
   return mode === 'ode1' ? "First-order y'" : mode === 'ode2' ? "Second-order y''" : 'Function y';
 }
 
@@ -68,7 +100,8 @@ export type SoundKind =
   | 'energyFull' | 'energyTick' | 'abilityOpen' | 'abilitySelect' | 'noEnergy'
   | 'nav' | 'press' | 'tap' | 'dropdown' | 'choose' | 'mathkey' | 'chatSend' | 'chatReceive' | 'claim'
   | 'rankUp' | 'rankDown' | 'place' | 'rotate'
-  | 'shieldUp' | 'shieldBlock' | 'wallRise' | 'fill' | 'pierce' | 'lineClash' | 'nearMiss';
+  | 'shieldUp' | 'shieldBlock' | 'wallRise' | 'fill' | 'pierce' | 'lineClash' | 'nearMiss'
+  | 'padBounce' | 'ineqFlash' | 'ineqFill' | 'emote';
 
 /**
  * Every sound plays with a little natural variation: a random pitch nudge, and for the most
@@ -339,6 +372,24 @@ export function sound(kind: SoundKind, muted: boolean): void {
         // Two lines meeting: a dry crack.
         noise(c, 0.06, 0.14, 4800 + variant * 300);
         tone(c, 'square', 1200, 500, 0.08, 0.05);
+        break;
+      case 'padBounce':
+        // A rubbery boing.
+        tone(c, 'sine', 180 + variant * 20, 520, 0.18, 0.12);
+        tone(c, 'triangle', 520, 300, 0.16, 0.05, 0.06);
+        break;
+      case 'ineqFlash':
+        // A rising, pulsing hum while the line flashes.
+        [0, 0.5, 1, 1.5].forEach((d, k) => tone(c, 'triangle', 520 + k * 60, 560 + k * 60, 0.18, 0.05, d));
+        break;
+      case 'ineqFill':
+        // A sweeping whoosh as the shade pours in.
+        noise(c, 0.45, 0.12, 1400 + variant * 200);
+        tone(c, 'sawtooth', 220, 880, 0.4, 0.05);
+        break;
+      case 'emote':
+        tone(c, 'sine', 700 + variant * 60, 1050 + variant * 60, 0.09, 0.05);
+        tone(c, 'sine', 1400, 1400, 0.06, 0.03, 0.06);
         break;
       case 'nearMiss':
         tone(c, 'sine', 980 + variant * 40, 1240, 0.09, 0.04);

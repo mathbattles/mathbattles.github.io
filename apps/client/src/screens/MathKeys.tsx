@@ -44,6 +44,9 @@ const fn = (name: string, label = name): Key => ({ label, insert: `${name}()`, b
 
 function varKeys(mode: ShotMode): Key[] {
   const x: Key = { label: t('ui.x'), insert: 'x', kind: 'var' };
+  // Polar shots use the angle theta; parametric shots use t, with ; between x(t) and y(t).
+  if (mode === 'polar') return [{ label: 'θ', insert: 'theta', kind: 'var', aria: 'theta' }, { label: 'θ²', insert: 'theta^2', kind: 'var', aria: 'theta squared' }, { label: t('ui.e'), insert: 'e', kind: 'var' }];
+  if (mode === 'param') return [{ label: 't', insert: 't', kind: 'var', aria: 't' }, { label: ';', insert: ';', kind: 'op', aria: 'then y of t' }, { label: t('ui.e'), insert: 'e', kind: 'var' }];
   if (mode === 'fn') return [x, { label: t('ui.x2'), insert: 'x^2', kind: 'var', aria: 'x squared' }, { label: t('ui.e'), insert: 'e', kind: 'var' }];
   if (mode === 'ode1') return [x, { label: t('ui.y'), insert: 'y', kind: 'var' }, { label: t('ui.e'), insert: 'e', kind: 'var' }];
   return [x, { label: t('ui.y'), insert: 'y', kind: 'var' }, { label: t('ui.y2'), insert: "y'", kind: 'var', aria: 'y prime' }];
@@ -211,6 +214,39 @@ const FUNCTION_LIST: { title: string; items: FnEntry[] }[] = [
     ],
   },
   {
+    title: 'Calculus',
+    items: [
+      { label: 'sec(x)', insert: 'sec(x)', note: '1 / cos(x). Shoots off to infinity and back' },
+      { label: 'csc(x)', insert: 'csc(x)', note: '1 / sin(x)' },
+      { label: 'cot(x)', insert: 'cot(x)', note: '1 / tan(x)' },
+      { label: 'arctan(x)', insert: 'arctan(x)', note: 'Inverse tangent: an S that levels off' },
+      { label: 'arcsin(x)', insert: 'arcsin(x)', note: 'Inverse sine, for x from -1 to 1' },
+      { label: 'sinh(x)', insert: 'sinh(x)', note: 'Hyperbolic sine' },
+      { label: 'cosh(x)', insert: 'cosh(x)', note: 'Hyperbolic cosine: a hanging chain' },
+      { label: 'tanh(x)', insert: 'tanh(x)', note: 'A smooth step from -1 to 1' },
+      { label: 'floor(x)', insert: 'floor(x)', note: 'Rounds down. Makes steps' },
+      { label: '|x|', insert: '|x|', note: 'Absolute value, written with bars' },
+      { label: 'log_2(x)', insert: 'log_2(x)', note: 'Log with any base: the number after log_' },
+      { label: 'sign(x)', insert: 'sign(x)', note: '-1, 0 or 1' },
+    ],
+  },
+  {
+    title: 'Polar starters (r = f(θ))',
+    items: [
+      { label: 'θ', insert: 'theta', note: 'A spiral out from you' },
+      { label: '6sin(3θ)', insert: '6*sin(3*theta)', note: 'A three-petal rose' },
+      { label: '4/(cos(θ)+1.2)', insert: '4/(cos(theta)+1.2)', note: 'A wide loop' },
+    ],
+  },
+  {
+    title: 'Parametric starters (x(t) ; y(t))',
+    items: [
+      { label: 't ; t²/10', insert: 't;t^2/10', note: 'A parabola, sideways friendly' },
+      { label: 't + 3cos(t) ; 3sin(t)', insert: 't+3*cos(t);3*sin(t)', note: 'Loops that roll forward' },
+      { label: '3cos(t) ; t', insert: '3*cos(t);t', note: 'A wave going straight up' },
+    ],
+  },
+  {
     title: 'Numbers and powers',
     items: [
       { label: t('ui.pi'), insert: 'pi', note: '3.14159…' },
@@ -237,8 +273,18 @@ const FUNCTION_LIST: { title: string; items: FnEntry[] }[] = [
  * A list of every function the game understands. Choosing one types it into the box at the
  * cursor, so nobody has to remember how to spell it.
  */
-export function FunctionPicker(props: { input: RefObject<HTMLInputElement>; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+export function FunctionPicker(props: { input: RefObject<HTMLInputElement>; value: string; onChange: (v: string) => void; disabled?: boolean; mode?: ShotMode }) {
   const { input, value, onChange, disabled } = props;
+  const mode = props.mode ?? 'fn';
+  // Polar and parametric shots use theta and t instead of x, and get their own starters.
+  const swap = (text: string) => (mode === 'polar' ? text.replace(/x/g, 'theta') : mode === 'param' ? text.replace(/x/g, 't') : text);
+  const shown = (label: string) => (mode === 'polar' ? label.replace(/x/g, 'θ') : mode === 'param' ? label.replace(/x/g, 't') : label);
+  const groups = FUNCTION_LIST.filter((g) => {
+    if (g.title.startsWith('Polar')) return mode === 'polar';
+    if (g.title.startsWith('Parametric')) return mode === 'param';
+    if (g.title === 'Shapes to start from') return mode !== 'polar' && mode !== 'param';
+    return true;
+  });
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -267,7 +313,7 @@ export function FunctionPicker(props: { input: RefObject<HTMLInputElement>; valu
     const el = input.current;
     const start = el?.selectionStart ?? value.length;
     const end = el?.selectionEnd ?? start;
-    const out = applyKey(value, start, end, { label: entry.label, insert: entry.insert });
+    const out = applyKey(value, start, end, { label: entry.label, insert: swap(entry.insert) });
     onChange(out.value);
     setOpen(false);
     sound('equip', profile.muted);
@@ -283,13 +329,13 @@ export function FunctionPicker(props: { input: RefObject<HTMLInputElement>; valu
       </button>
       {open && (
         <div class={`fn-panel ${up ? 'up' : ''}`} role="dialog" aria-label={t('ui.functionsYouCanUse')}>
-          {FUNCTION_LIST.map((group) => (
+          {groups.map((group) => (
             <div class="fn-group">
               <h4>{group.title}</h4>
               <div class="fn-items">
                 {group.items.map((entry) => (
-                  <button type="button" class="fn-item" data-sfx="none" onClick={() => pick(entry)} aria-label={`Add ${entry.label}: ${entry.note}`}>
-                    <code>{entry.label}</code>
+                  <button type="button" class="fn-item" data-sfx="none" onClick={() => pick(entry)} aria-label={`Add ${shown(entry.label)}: ${entry.note}`}>
+                    <code>{shown(entry.label)}</code>
                     <small>{entry.note}</small>
                   </button>
                 ))}

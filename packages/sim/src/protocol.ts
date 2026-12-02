@@ -43,13 +43,14 @@ export type ClientMsg =
   | { t: 'removeSeat'; id: string }
   | { t: 'start' }
   /** What you've typed so far. Kept secret, and fired if the round ends before you lock in. */
-  | { t: 'draft'; expr: string; angle?: number; dir?: Dir; ability?: AbilityId }
-  | { t: 'lock'; expr: string; angle?: number; dir?: Dir; ability?: AbilityId }
+  | { t: 'draft'; expr: string; angle?: number; dir?: Dir; ability?: AbilityId; ineq?: '>' | '<' }
+  | { t: 'lock'; expr: string; angle?: number; dir?: Dir; ability?: AbilityId; ineq?: '>' | '<' }
   /** After a match: vote to play again straight away with the same people. */
   | { t: 'rematch' }
   | { t: 'unlock' }
   | { t: 'skipVote' }
   | { t: 'chat'; text: string }
+  | { t: 'emote'; id: string }
   | { t: 'ping' };
 
 export type ServerMsg =
@@ -65,6 +66,7 @@ export type ServerMsg =
   /** The room can't be used. Clients should stop reconnecting and show this. */
   | { t: 'closed'; message: string }
   | { t: 'chat'; line: ChatLine }
+  | { t: 'emote'; seat: string; id: string }
   | { t: 'error'; message: string }
   | { t: 'pong' };
 
@@ -73,6 +75,8 @@ export interface Draft {
   angle?: number;
   dir?: Dir;
   ability?: AbilityId;
+  /** Inequality: shade above (y >) or below (y <) the line. */
+  ineq?: '>' | '<';
 }
 
 export const ROUND_SECONDS = [30, 45, 60, 90] as const;

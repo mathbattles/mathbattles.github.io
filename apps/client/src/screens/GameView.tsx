@@ -41,6 +41,7 @@ import { Icon, type IconName } from './Icons';
 import { exprToTex, modeLabel, sound } from '../util';
 import { t, useLang } from '../i18n';
 import { FadeText, notify } from './Notices';
+import { EmoteButton } from './Emotes';
 
 export function winnerText(state: MatchState, viewer?: string): string {
   if (state.winner === null) return t('game.draw');
@@ -67,7 +68,7 @@ export function Tex({ expr, prefix }: { expr: string; prefix: string }) {
   return <div class="preview" ref={ref} aria-hidden="true" />;
 }
 
-export const ABILITY_ICON: Record<AbilityId, IconName> = { hop: 'hop', ricochet: 'ricochet', heavy: 'heavy', pierce: 'pierce', wall: 'wall', fill: 'fill', shield: 'shield' };
+export const ABILITY_ICON: Record<AbilityId, IconName> = { hop: 'hop', ricochet: 'ricochet', heavy: 'heavy', pierce: 'pierce', wall: 'wall', fill: 'fill', shield: 'shield', ineq: 'ineq' };
 
 /** A plain hand-drawn energy bar, with next round's gain shown faintly and the chosen ability's cost hatched. */
 function EnergyBar({ energy, gain, cost, flash, free }: { energy: number; gain: number; cost: number; flash: boolean; free: boolean }) {
@@ -88,7 +89,7 @@ function EnergyBar({ energy, gain, cost, flash, free }: { energy: number; gain: 
 }
 
 /** The ability menu: every owned ability, favourites first, greyed out when there isn't enough energy. */
-function AbilityMenu({ energy, free, chosen, onPick, onClose, available, costs }: { energy: number; free: boolean; chosen: AbilityId | null; onPick: (a: AbilityId) => void; onClose: () => void; available: readonly AbilityId[]; costs?: MatchState['config']['energyCosts'] }) {
+function AbilityMenu({ energy, free, chosen, onPick, onClose, available, costs, mode }: { energy: number; free: boolean; chosen: AbilityId | null; onPick: (a: AbilityId) => void; onClose: () => void; available: readonly AbilityId[]; costs?: MatchState['config']['energyCosts']; mode: MatchState['config']['mode'] }) {
   // Only what this player brought into the match, favourites first.
   const list = abilityMenu().filter((a) => available.includes(a));
   useEffect(() => {
@@ -105,15 +106,18 @@ function AbilityMenu({ energy, free, chosen, onPick, onClose, available, costs }
       {list.map((id) => {
         const cost = abilityCost(id, costs);
         const short = !free && energy < cost;
+        // Inequality shades above or below y = f(x), so it only works in that mode.
+        const wrongMode = id === 'ineq' && mode !== 'fn';
         return (
-          <button class={`ability-choice ${chosen === id ? 'on' : ''}`} disabled={short} onClick={() => onPick(id)} aria-pressed={chosen === id}>
+          <button class={`ability-choice ${chosen === id ? 'on' : ''}`} disabled={short || wrongMode} onClick={() => onPick(id)} aria-pressed={chosen === id}>
             <Icon name={ABILITY_ICON[id]} size="1.8em" />
             <span class="ability-text">
               <strong>{t(`ability.${id}.name`)}</strong>
               <small>{t(`ability.${id}.short`)}</small>
             </span>
             <span class="ability-cost"><Icon name="energy" />{cost}</span>
-            {short && <small class="ability-need">{t('ability.need', { n: cost - energy })}</small>}
+            {short && !wrongMode && <small class="ability-need">{t('ability.need', { n: cost - energy })}</small>}
+            {wrongMode && <small class="ability-need">{t('ineq.fnOnly')}</small>}
           </button>
         );
       })}
@@ -121,7 +125,7 @@ function AbilityMenu({ energy, free, chosen, onPick, onClose, available, costs }
   );
 }
 
-const KILL_ICON: Record<KillRecord['kind'], IconName> = { shot: 'skull', beam: 'beam', hop: 'hop', heavy: 'heavy', out: 'out' };
+const KILL_ICON: Record<KillRecord['kind'], IconName> = { shot: 'skull', beam: 'beam', hop: 'hop', heavy: 'heavy', out: 'out', shade: 'ineq' };
 
 /** Every knockout this match, newest first, with how it happened. */
 function KillFeed({ state, colorOf }: { state: MatchState; colorOf: (id: string) => string }) {
@@ -281,6 +285,8 @@ export function GameView(props: {
   const [histIdx, setHistIdx] = useState(-1);
   const typedBefore = useRef('');
   const [ability, setAbility] = useState<AbilityId | null>(null);
+  /** Inequality: shade above (y >) or below (y <) the line. */
+  const [ineq, setIneq] = useState<'>' | '<'>('>');
   const [menuOpen, setMenuOpen] = useState(false);
   const [callouts, setCallouts] = useState<{ id: number; name: string; color: string; ability: AbilityId }[]>([]);
   const [energyFlash, setEnergyFlash] = useState(false);
@@ -422,7 +428,7 @@ export function GameView(props: {
     }
     const moment = roundMoment(state, viewing);
     if (!moment) return;
-    const paths = roundPaths({ circles: state.circles, holes: moment.before.holes }, moment.round);
+    const paths = roundPaths({ circles: state.circles, holes: moment.before.holes }, moment.round, state.config);
     stage.showPast({
       soldiers: moment.after.soldiers,
       holes: moment.after.holes,
@@ -517,7 +523,7 @@ export function GameView(props: {
 
   // Whatever is typed is kept, so a timeout can still fire it.
   useEffect(() => {
-    if (canType) session.setDraft({ expr, angle: mode === 'ode2' ? angle : undefined, dir, ...(ability ? { ability } : {}) });
+    if (canType) session.setDraft({ expr, angle: mode === 'ode2' ? angle : undefined, dir, ...(ability ? { ability } : {}), ...(ability === 'ineq' ? { ineq } : {}) });
   }, [expr, angle, dir, ability]);
 
   // Live error text and the whole curve, dotted, in your colour.
@@ -529,6 +535,7 @@ export function GameView(props: {
     stage.previewBlast = null;
     stage.previewLanding = null;
     stage.previewPatch = null;
+    stage.previewIneq = ability === 'ineq' ? ineq : null;
     stage.previewShield = ability === 'shield' && canAim && mySoldier?.alive ? mySoldier.id : null;
     if (ability === 'shield') return;
     if (!canAim || session.handoff || !expr.trim() || check || !mySoldier?.alive) return;
@@ -536,14 +543,14 @@ export function GameView(props: {
     // The preview shows what the chosen ability really does: the bounce, the blast, or the landing.
     const path = simulateShot({
       mode, expr, angle, dir, from: { x: mySoldier.x, y: mySoldier.y }, mirrored: isMirrored(state, viewer),
-      terrain, targets: [], ricochet: ability === 'ricochet', pierce: ability === 'pierce',
+      terrain, targets: [], ricochet: ability === 'ricochet', pierce: ability === 'pierce', asymptotes: state.config.asymptotes !== false,
     });
     stage.previewPath = { xs: path.xs, ys: path.ys, steps: path.steps };
     if (ability === 'heavy') stage.previewBlast = { x: path.end.x, y: path.end.y, r: BLAST_R * HEAVY_BLAST_MULT };
     if (ability === 'wall') stage.previewPatch = { x: path.end.x, y: path.end.y, r: WALL_R, kind: 'rock' };
     if (ability === 'fill') stage.previewPatch = { x: path.end.x, y: path.end.y, r: FILL_R, kind: 'fill' };
     if (ability === 'hop') stage.previewLanding = hopLanding(terrain, path);
-  }, [expr, angle, dir, check, canAim, state.round, viewer, session.handoff, ability]);
+  }, [expr, angle, dir, check, canAim, state.round, viewer, session.handoff, ability, ineq]);
 
   // Up steps back through your past functions, one per press, wrapping to the newest; down steps forward.
   const history = historyOf(state, viewer);
@@ -609,7 +616,7 @@ export function GameView(props: {
     }
     if (!noShot && check) return;
     try {
-      session.lock({ expr, angle: mode === 'ode2' ? angle : undefined, dir, ...(ability ? { ability } : {}) });
+      session.lock({ expr, angle: mode === 'ode2' ? angle : undefined, dir, ...(ability ? { ability } : {}), ...(ability === 'ineq' ? { ineq } : {}) });
       sound('lock', profile.muted);
       setError('');
     } catch (e) {
@@ -713,7 +720,20 @@ export function GameView(props: {
               <EnergyBar energy={energy} gain={energyGain(state.round)} cost={chosenCost} flash={energyFlash} free={free} />
             )}
             <div class="shotrow">
-              <label for="fn-input" style={me ? { color: colorOf(me.id) } : undefined}>{modeLabel(mode)}</label>
+              {ability === 'ineq' ? (
+                // Inequality: the = becomes > or <, and a tap switches which side gets shaded.
+                <button
+                  type="button"
+                  class="ineq-toggle"
+                  style={me ? { color: colorOf(me.id) } : undefined}
+                  disabled={!canType}
+                  aria-label={ineq === '>' ? t('ineq.above') : t('ineq.below')}
+                  title={t('ineq.switch')}
+                  onClick={() => { setIneq(ineq === '>' ? '<' : '>'); sound('toggle', profile.muted); }}
+                >
+                  y {ineq === '>' ? '>' : '<'}
+                </button>
+              ) : <label for="fn-input" style={me ? { color: colorOf(me.id) } : undefined}>{modeLabel(mode)}</label>}
               <input
                 id="fn-input"
                 ref={input}
@@ -724,7 +744,7 @@ export function GameView(props: {
                 autocapitalize="off"
                 spellcheck={false}
                 inputMode={keys.on && !keys.typing ? 'none' : 'text'}
-                placeholder={canAim ? 'x/3 + 2*sin(x)' : me && !state.soldiers[me.soldierId]?.alive ? t('game.knockedOut') : t('game.waitForRound')}
+                placeholder={canAim ? (mode === 'polar' ? '6*sin(3*theta)' : mode === 'param' ? 't ; t^2/10   (x of t ; y of t)' : 'x/3 + 2*sin(x)') : me && !state.soldiers[me.soldierId]?.alive ? t('game.knockedOut') : t('game.waitForRound')}
                 disabled={!canType}
                 readOnly={locked}
                 onInput={(e) => {
@@ -782,7 +802,7 @@ export function GameView(props: {
                   >
                     <Icon name={ability ? ABILITY_ICON[ability] : 'ability'} /> {t('ability.button')}
                   </button>
-                  {menuOpen && <AbilityMenu energy={energy} free={free} chosen={ability} onPick={pickAbility} onClose={() => setMenuOpen(false)} available={me0?.abilities ?? []} costs={costs} />}
+                  {menuOpen && <AbilityMenu energy={energy} free={free} chosen={ability} onPick={pickAbility} onClose={() => setMenuOpen(false)} available={me0?.abilities ?? []} costs={costs} mode={mode} />}
                 </span>
               )}
               <button class={`primary fire lock ${locked ? 'locked' : ''} ${ability ? 'with-ability' : ''}`} data-sfx="none" onClick={toggleLock} disabled={!canAim || (!locked && !noShot && !!check)} aria-pressed={locked}>
@@ -799,19 +819,18 @@ export function GameView(props: {
               </p>
             )}
             <div class="fn-row">
-              <FunctionPicker input={input} value={expr} disabled={!canType} onChange={(v) => { setExpr(v); setError(''); }} />
-              {state.config.kind === 'ffa' && (
-                <span class="row dir-group" role="group" aria-label={t('game.direction')}>
-                  <button class="small dir-plus" disabled={!canType} onClick={() => { setDir(1); sound('toggle', profile.muted); }} aria-pressed={dir === 1}>{t('game.firePlus')}</button>
-                  <button class="small dir-minus" disabled={!canType} onClick={() => { setDir(-1); sound('toggle', profile.muted); }} aria-pressed={dir === -1}>{t('game.fireMinus')}</button>
-                </span>
-              )}
+              <FunctionPicker input={input} value={expr} mode={mode} disabled={!canType} onChange={(v) => { setExpr(v); setError(''); }} />
+              <span class="row dir-group" role="group" aria-label={t('game.direction')}>
+                <button class="small dir-plus" disabled={!canType} onClick={() => { setDir(1); sound('toggle', profile.muted); }} aria-pressed={dir === 1}>{t('game.firePlus')}</button>
+                <button class="small dir-minus" disabled={!canType} onClick={() => { setDir(-1); sound('toggle', profile.muted); }} aria-pressed={dir === -1}>{t('game.fireMinus')}</button>
+              </span>
+              {!props.spectator && !('replay' in session) && <EmoteButton onSend={(id) => session.emote(id)} disabled={!mySoldier?.alive || state.over} />}
             </div>
             {keys.on && (
               <MathKeys input={input} mode={mode} value={expr} disabled={!canType} typing={keys.typing} setTyping={keys.setTyping}
                 onChange={(v) => { setExpr(v); setError(''); }} />
             )}
-            {expr.trim() && !check && <Tex expr={expr} prefix={modeLabel(mode)} />}
+            {expr.trim() && !check && <Tex expr={expr} prefix={ability === 'ineq' ? `y ${ineq === '>' ? '>' : '<'}` : modeLabel(mode)} />}
             {(check || error) && <p class="error" role="alert">{check?.message ?? error}</p>}
             <div class="controls2">
               {mode === 'ode2' && (

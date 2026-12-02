@@ -8,7 +8,7 @@ import {
   PALETTE,
   PICKABLE_COLORS,
   createSolo,
-  generateCircles,
+  generateMap,
   isOnWinningSide,
   matchRecordFor,
   placeSoldiers,
@@ -29,6 +29,7 @@ import { matchLoadout, ownedAbilities, profile, recordMatch } from '../store';
 import { go, modeName, sound } from '../util';
 import { GameView, winnerText } from './GameView';
 import { MapCodeBox } from './MapCode';
+import { ModePicker } from './ModePicker';
 import { Icon } from './Icons';
 import { bestReplayLink, copyText, replayCode, replayId, shortReplayUrl } from '../replayLinks';
 import { t, useLang } from '../i18n';
@@ -124,6 +125,9 @@ export function LocalSetup() {
             <div class="row" role="group" aria-label={t('ui.matchType')} style={{ marginBottom: 10 }}>
               <button class={kind === 'teams' ? 'on' : ''} onClick={() => setKind('teams')}>{t('ui.teams')}</button>
               <button class={kind === 'ffa' ? 'on' : ''} onClick={() => setKind('ffa')}>{t('ui.freeForAll')}</button>
+            </div>
+            <div class="row" style={{ marginBottom: 10 }}>
+              <ModePicker value={mode} onChange={setMode} />
             </div>
             <div class="row" style={{ marginBottom: 10 }}>
               <span class="dd-field">Map{' '}
@@ -226,7 +230,8 @@ function makeSession(c: { kind: MatchKind; mode: ShotMode; seats: SeatDraft[]; m
     botLevel: s.kind !== "human" ? s.kind : undefined,
     ...(s.color ? { color: s.color } : {}),
   }));
-  return new LocalSession({ kind: c.kind, mode: c.mode, seed: (Math.random() * 2 ** 31) >>> 0, rockShapes: c.rocks ?? 'mixed', ...(c.map ? { map: c.map } : {}) }, setups, { abilities: matchLoadout() });
+  const seed = (Math.random() * 2 ** 31) >>> 0;
+  return new LocalSession({ kind: c.kind, mode: c.mode, seed, rockShapes: c.rocks ?? 'mixed', mapGen: 2, cover: 'most', ...(seed % 10 < 3 ? { mirror: true } : {}), ...(c.map ? { map: c.map } : {}) }, setups, { abilities: matchLoadout() });
 }
 
 function LocalGame(props: { config: Parameters<typeof makeSession>[0]; onAgain: () => void }) {
@@ -284,7 +289,8 @@ export function randomPractice(mode: ShotMode, seed: number, map?: MapDef | null
     const placed = placeSoldiers(rng, map.circles, slots, fixed);
     return { mode, shooter: placed.spots[0]!, enemies: placed.spots.slice(1), circles: placed.circles, kind: 'ffa' };
   }
-  const placed = placeSoldiers(rng, generateCircles(rng, 'mixed', seed), [{ side: 0 }, { side: 1 }, { side: 1 }]);
+  // Free Play uses the new maps, with their layouts, stone and bouncy pads.
+  const placed = placeSoldiers(rng, generateMap(seed, { shapes: 'mixed', mirror: false }), [{ side: 0 }, { side: 1 }, { side: 1 }]);
   return { mode, shooter: placed.spots[0]!, enemies: placed.spots.slice(1), circles: placed.circles, kind: 'ffa' };
 }
 
@@ -309,6 +315,7 @@ export function Practice() {
           <a class="btn small" href="#/">{t('ui.menu')}</a>
           <button class="small" onClick={() => { setPracticeMap(null); setKey(key + 1); }}>{t('ui.newMap')}</button>
           <button class={`small ${showCode ? 'on' : ''}`} aria-expanded={showCode} onClick={() => setShowCode(!showCode)}><Icon name="code" /> {t('mapcode.label')}</button>
+          <ModePicker value={mode} onChange={(m) => { setMode(m); setKey(key + 1); }} />
         </span>
       }
       extraSide={showCode ? <div class="mini"><h3>{t('mapcode.label')}</h3><MapCodeBox current={practiceMap} onLoad={(m) => { setPracticeMap(m); setKey(key + 1); }} /></div> : undefined}

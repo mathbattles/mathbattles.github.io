@@ -38,6 +38,8 @@ import {
   type ServerMsg,
   type ShotMode,
   isNoShot,
+  EMOTE_IDS,
+  EMOTE_COOLDOWN_MS,
   botUsesAbilities,
   cleanLoadout,
 } from '@mathbattles/sim';
@@ -94,6 +96,7 @@ export class RoomCore {
   private busyUntil = 0;
   /** What each player has typed this round. Never sent to anyone else. */
   private drafts = new Map<string, Draft>();
+  private lastEmote = new Map<string, number>();
   /** When each bot locks in this round. */
   private botAt = new Map<string, number>();
   /** Seats that voted to play again after the last match. */
@@ -276,6 +279,14 @@ export class RoomCore {
         case 'chat':
           this.chat(seat, msg.text, connId);
           return;
+        case 'emote': {
+          // Only during a match, only real emotes, and not too often.
+          const now = this.io.now();
+          if (!this.state || !EMOTE_IDS.includes(String(msg.id)) || now - (this.lastEmote.get(seat.id) ?? 0) < EMOTE_COOLDOWN_MS) return;
+          this.lastEmote.set(seat.id, now);
+          this.broadcast({ t: 'emote', seat: seat.id, id: String(msg.id) });
+          return;
+        }
         case 'leave':
           this.leave(seat);
           return;
@@ -343,8 +354,9 @@ export class RoomCore {
 
   private applySettings(p: Partial<RoomSettings>): void {
     if (p.kind === 'teams' || p.kind === 'ffa') this.settings.kind = p.kind;
-    // Only y = f(x) matches are offered now.
-    this.settings.mode = 'fn';
+    // Rooms offer y = f(x), polar and parametric shots.
+    if (p.mode === 'fn' || p.mode === 'polar' || p.mode === 'param') this.settings.mode = p.mode;
+    else if (this.settings.mode !== 'polar' && this.settings.mode !== 'param') this.settings.mode = 'fn';
     if ('map' in p) this.settings.map = p.map ? cleanMap(p.map) : null;
     if (typeof p.showFunctions === 'boolean') this.settings.showFunctions = p.showFunctions;
     if (typeof p.roundSeconds === 'number' && (ROUND_SECONDS as readonly number[]).includes(p.roundSeconds)) this.settings.roundSeconds = p.roundSeconds;
@@ -401,7 +413,11 @@ export class RoomCore {
       .filter((s) => s.connected)
       .map((s) => ({ id: s.id, name: s.name, team: s.team, isBot: s.isBot, botLevel: s.isBot ? s.id.split(':')[1] : undefined, abilities: s.abilities }));
     this.state = createMatch(
-      { kind: this.settings.kind, mode: this.settings.mode, seed, roundSeconds: this.roundSeconds(), rockShapes: this.settings.rockShapes ?? 'mixed', ...(Object.keys(this.energyCosts).length ? { energyCosts: this.energyCosts } : {}), ...(this.settings.map ? { map: this.settings.map } : {}) },
+      {
+        kind: this.settings.kind, mode: this.settings.mode, seed, roundSeconds: this.roundSeconds(), rockShapes: this.settings.rockShapes ?? 'mixed',
+        // New maps: ranked is always mirrored with every straight line between enemies blocked;
+        // casual maps are mirrored sometimes, and most straight lines are blocked.
+        mapGen: 2, cover: this.ranked ? 'all' : 'most', ...(this.ranked || seed % 10 < 3 ? { mirror: true } : {}), ...(Object.keys(this.energyCosts).length ? { energyCosts: this.energyCosts } : {}), ...(this.settings.map ? { map: this.settings.map } : {}) },
       setups,
     );
     // The exact list used here, so replay links can rebuild this same match.
@@ -432,13 +448,14 @@ export class RoomCore {
     if (this.state) this.broadcast({ t: 'update', state: this.state, deadline: this.deadline, serverNow: this.io.now() });
   }
 
-  private cleanDraft(msg: { expr?: unknown; angle?: unknown; dir?: unknown; ability?: unknown }): Draft {
+  private cleanDraft(msg: { expr?: unknown; angle?: unknown; dir?: unknown; ability?: unknown; ineq?: unknown }): Draft {
     const expr = String(msg.expr ?? '').slice(0, MAX_FUNCTION_CHARS);
     return {
       expr,
       ...(typeof msg.angle === 'number' && Number.isFinite(msg.angle) ? { angle: msg.angle } : {}),
       dir: msg.dir === -1 ? -1 : 1,
       ...(isAbilityId(msg.ability) ? { ability: msg.ability } : {}),
+      ...(msg.ineq === '<' || msg.ineq === '>' ? { ineq: msg.ineq } : {}),
     };
   }
 
@@ -504,7 +521,7 @@ export class RoomCore {
     const shots = actors(state)
       .map((p) => ({ p, d: this.drafts.get(p.id) }))
       .filter(({ d }) => !!d && (d.expr.trim() !== '' || isNoShot(d.ability)))
-      .map(({ p, d }) => ({ playerId: p.id, expr: d!.expr, angle: d!.angle, dir: d!.dir, ability: d!.ability }));
+      .map(({ p, d }) => ({ playerId: p.id, expr: d!.expr, angle: d!.angle, dir: d!.dir, ability: d!.ability, ineq: d!.ineq }));
     const round = resolveRound(state, shots);
     this.drafts.clear();
     this.botAt.clear();
@@ -588,7 +605,7 @@ export class RoomCore {
       maxEvals: this.io.botMaxEvals,
       useAbilities: botUsesAbilities(lv),
     });
-    this.drafts.set(id, { expr: move.expr, angle: move.angle, dir: move.dir, ...(move.ability ? { ability: move.ability } : {}) });
+    this.drafts.set(id, { expr: move.expr, angle: move.angle, dir: move.dir, ...(move.ability ? { ability: move.ability } : {}), ...(move.ineq ? { ineq: move.ineq } : {}) });
     setLocked(state, id, true);
     this.afterLockChange();
   }

@@ -387,3 +387,132 @@ export function drawObstacle(c: CanvasRenderingContext2D, style: ObstacleStyle, 
     c.stroke();
   }
 }
+
+/** A small repeatable number for a rock, so its cracks always look the same. */
+function hash(x: number, y: number, k: number): number {
+  const v = Math.sin(x * 12.9898 + y * 78.233 + k * 37.719) * 43758.5453;
+  return v - Math.floor(v);
+}
+
+/**
+ * Unbreakable stone: dark slate, cross-hatched and chiselled, held by an iron band with rivets.
+ * It never takes the board's obstacle design, so it always reads as "this won't break".
+ */
+export function drawStone(c: CanvasRenderingContext2D, x: number, y: number, r: number, shape: RockShape | undefined, rot: number, dark: boolean): void {
+  c.save();
+  rockPath(c, x, y, r, shape, rot);
+  c.clip();
+  const g = c.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r * 1.1);
+  g.addColorStop(0, '#7a8396');
+  g.addColorStop(0.55, '#454c5c');
+  g.addColorStop(1, '#262a33');
+  c.fillStyle = g;
+  c.fillRect(x - r - 2, y - r - 2, r * 2 + 4, r * 2 + 4);
+  // Cross-hatching, like a pencil shading in stone.
+  c.strokeStyle = 'rgba(255,255,255,0.11)';
+  c.lineWidth = 1;
+  c.beginPath();
+  for (let d = -2 * r; d <= 2 * r; d += 6) {
+    c.moveTo(x + d - r, y - r);
+    c.lineTo(x + d + r, y + r);
+    c.moveTo(x + d + r, y - r);
+    c.lineTo(x + d - r, y + r);
+  }
+  c.stroke();
+  // Chiselled cracks.
+  c.strokeStyle = 'rgba(10,12,18,0.7)';
+  c.lineWidth = 1.6;
+  c.lineCap = 'round';
+  for (let k = 0; k < 3; k++) {
+    const a = hash(x, y, k) * Math.PI * 2;
+    const len = r * (0.35 + hash(x, y, k + 9) * 0.35);
+    const sx = x + Math.cos(a) * r * 0.2;
+    const sy = y + Math.sin(a) * r * 0.2;
+    c.beginPath();
+    c.moveTo(sx, sy);
+    c.lineTo(sx + Math.cos(a + 0.4) * len * 0.5, sy + Math.sin(a + 0.4) * len * 0.5);
+    c.lineTo(sx + Math.cos(a - 0.2) * len, sy + Math.sin(a - 0.2) * len);
+    c.stroke();
+  }
+  // The iron band across the middle, turned with the rock.
+  c.translate(x, y);
+  c.rotate(rot);
+  const bh = Math.max(5, r * 0.32);
+  c.fillStyle = '#8b92a1';
+  c.fillRect(-r - 2, -bh / 2, r * 2 + 4, bh);
+  c.fillStyle = 'rgba(255,255,255,0.35)';
+  c.fillRect(-r - 2, -bh / 2, r * 2 + 4, Math.max(1.2, bh * 0.22));
+  c.fillStyle = 'rgba(0,0,0,0.35)';
+  c.fillRect(-r - 2, bh / 2 - Math.max(1.2, bh * 0.2), r * 2 + 4, Math.max(1.2, bh * 0.2));
+  const rivets = Math.max(2, Math.round(r / 11));
+  for (let k = 0; k < rivets; k++) {
+    const rx = -r * 0.7 + (k * r * 1.4) / Math.max(1, rivets - 1);
+    c.beginPath();
+    c.arc(rx, 0, Math.max(1.6, bh * 0.2), 0, Math.PI * 2);
+    c.fillStyle = '#e4e7ec';
+    c.fill();
+    c.strokeStyle = '#2a2e37';
+    c.lineWidth = 1;
+    c.stroke();
+  }
+  c.restore();
+  // A bold outline, light on the dark boards and dark on paper.
+  rockPath(c, x, y, r, shape, rot);
+  c.strokeStyle = dark ? '#f6f1df' : '#13151c';
+  c.lineWidth = 2.6;
+  c.stroke();
+}
+
+/**
+ * Bouncy pad: glossy coral rubber with a teal rim and a spring drawn inside. squash (0 to 1)
+ * flattens it for a moment when a shot bounces off.
+ */
+export function drawPad(c: CanvasRenderingContext2D, x: number, y: number, r: number, shape: RockShape | undefined, rot: number, squash: number, dark: boolean): void {
+  c.save();
+  c.translate(x, y);
+  c.rotate(rot);
+  const s = Math.max(0, Math.min(1, squash));
+  c.scale(1 + 0.2 * s, 1 - 0.2 * s);
+  c.rotate(-rot);
+  c.translate(-x, -y);
+  rockPath(c, x, y, r, shape, rot);
+  c.save();
+  c.clip();
+  const g = c.createLinearGradient(x - r, y - r, x + r, y + r);
+  g.addColorStop(0, '#ff8a6b');
+  g.addColorStop(0.5, '#ff5d73');
+  g.addColorStop(1, '#e8436a');
+  c.fillStyle = g;
+  c.fillRect(x - r - 3, y - r - 3, r * 2 + 6, r * 2 + 6);
+  // The spring coiled inside.
+  c.translate(x, y);
+  c.rotate(rot);
+  c.strokeStyle = 'rgba(255,255,255,0.75)';
+  c.lineWidth = 2;
+  c.lineJoin = 'round';
+  c.beginPath();
+  const turns = 5;
+  for (let k = 0; k <= turns * 2; k++) {
+    const px = -r * 0.62 + (k / (turns * 2)) * r * 1.24;
+    const py = (k % 2 === 0 ? -1 : 1) * r * 0.22;
+    if (k === 0) c.moveTo(px, py);
+    else c.lineTo(px, py);
+  }
+  c.stroke();
+  // Shine.
+  c.fillStyle = 'rgba(255,255,255,0.55)';
+  c.beginPath();
+  c.ellipse(-r * 0.3, -r * 0.32, r * 0.35, r * 0.13, -0.25, 0, Math.PI * 2);
+  c.fill();
+  c.restore();
+  // A teal rubber rim, then a clear outline for the theme.
+  rockPath(c, x, y, r - 1.5, shape, rot);
+  c.strokeStyle = '#14c2b0';
+  c.lineWidth = 3;
+  c.stroke();
+  rockPath(c, x, y, r, shape, rot);
+  c.strokeStyle = dark ? '#ffffff' : '#1b1d2a';
+  c.lineWidth = 2;
+  c.stroke();
+  c.restore();
+}

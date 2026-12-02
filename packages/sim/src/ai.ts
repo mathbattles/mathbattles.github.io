@@ -29,6 +29,8 @@ interface Genome {
   dir: 1 | -1;
   /** The ability tried with this shot, if any. */
   ability?: AbilityId;
+  /** Inequality: the side worth shading, found while scoring. */
+  ineq?: '>' | '<';
   score: number;
 }
 
@@ -56,7 +58,22 @@ const ODE2_TEMPLATES: Template[] = [
   { n: 3, build: ([a, b, c]) => `${a}*sin(${b}*x)+${c}` },
 ];
 
+// Polar shots start at the bot: straight rays, spirals and loops. theta is the angle.
+const POLAR_TEMPLATES: Template[] = [
+  { n: 2, build: ([a, b]) => `${a}*theta+${b}` },
+  { n: 2, build: ([a, b]) => `${a}/(cos(theta-${b})+1.2)` },
+  { n: 3, build: ([a, b, c]) => `${a}*sin(${b}*theta)+${c}*theta` },
+];
+// Parametric shots: x(t);y(t), moved to start at the bot.
+const PARAM_TEMPLATES: Template[] = [
+  { n: 2, build: ([a, b]) => `t;${a}*t+${b}*t^2/20` },
+  { n: 2, build: ([a, b]) => `t;${a}*sin(t/${b})` },
+  { n: 3, build: ([a, b, c]) => `t+${a}*cos(t);${b}*t/4+${c}*sin(t)` },
+];
+
 function templatesFor(mode: ShotMode): Template[] {
+  if (mode === 'polar') return POLAR_TEMPLATES;
+  if (mode === 'param') return PARAM_TEMPLATES;
   return mode === 'fn' ? FN_TEMPLATES : mode === 'ode1' ? ODE1_TEMPLATES : ODE2_TEMPLATES;
 }
 
@@ -79,7 +96,8 @@ function randomGenome(rng: Rng, mode: ShotMode, ffa: boolean, usable: readonly A
     template: tpl,
     params,
     angle: rng.range(-1.3, 1.3),
-    dir: ffa && rng.next() < 0.5 ? -1 : 1,
+    // Free-for-all fires either way evenly; team matches mostly fire toward the other side.
+    dir: rng.next() < (ffa ? 0.5 : 0.2) ? -1 : 1,
     ...(usable.length && rng.next() < 0.35 ? { ability: usable[rng.int(usable.length)] } : {}),
     score: -Infinity,
   };
@@ -93,6 +111,7 @@ export interface BotMove {
   expectedHit: boolean;
   /** An ability worth spending energy on for this shot. */
   ability?: AbilityId;
+  ineq?: '>' | '<';
 }
 
 export interface ThinkOptions {
@@ -139,13 +158,14 @@ export function chooseMove(state: MatchState, opts: ThinkOptions): BotMove {
   const canPay = (id: AbilityId) => state.config.freeEnergy || me.energy >= abilityCost(id, state.config.energyCosts);
   const owns = (id: AbilityId) => (me.abilities ?? []).includes(id);
   const usable: AbilityId[] = opts.useAbilities
-    ? ABILITIES.filter((a) => owns(a.id) && canPay(a.id) && !isNoShot(a.id)).map((a) => a.id)
+    ? ABILITIES.filter((a) => owns(a.id) && canPay(a.id) && !isNoShot(a.id) && (a.id !== 'ineq' || mode === 'fn')).map((a) => a.id)
     : [];
   const evaluate = (g: Genome): number => {
     evals++;
-    let f;
+    // Polar and parametric shots are simulated from their written form.
+    let f: string | ReturnType<typeof compile>;
     try {
-      f = compile(exprOf(mode, g), { vars });
+      f = mode === 'polar' || mode === 'param' ? exprOf(mode, g) : compile(exprOf(mode, g), { vars });
     } catch {
       return -1e9;
     }
@@ -160,6 +180,7 @@ export function chooseMove(state: MatchState, opts: ThinkOptions): BotMove {
       targets: g.ability === 'hop' || g.ability === 'wall' || g.ability === 'fill' ? [] : targets,
       ricochet: g.ability === 'ricochet',
       pierce: g.ability === 'pierce',
+      asymptotes: state.config.asymptotes !== false,
     }, { buffers });
     let score = 0;
     // Spending energy should only happen when it really helps.
@@ -191,6 +212,35 @@ export function chooseMove(state: MatchState, opts: ThinkOptions): BotMove {
       return score;
     }
     for (const h of r.hits) score += isEnemy.get(h.id) ? 1000 : -1500;
+    if (g.ability === 'ineq') {
+      // Which side would catch more enemies: the shade runs from the line to the first rock.
+      const count = (up: boolean) => {
+        let n = 0;
+        for (const t of targets) {
+          let lineY: number | null = null;
+          for (let i = 0; i < r.steps; i++) {
+            if (Math.abs(r.xs[i]! - t.x) < 1.5) {
+              const y = r.ys[i]!;
+              if (lineY === null || (up ? y < lineY : y > lineY)) lineY = y;
+            }
+          }
+          if (lineY === null || (up ? t.y > lineY : t.y < lineY)) continue;
+          let blocked = false;
+          for (let yy = lineY; up ? yy > t.y : yy < t.y; yy += up ? -2 : 2) {
+            if (terrain.solidAt(Math.round(t.x), Math.round(yy))) {
+              blocked = true;
+              break;
+            }
+          }
+          if (!blocked) n += isEnemy.get(t.id) ? 1 : -1.5;
+        }
+        return n;
+      };
+      const above = count(true);
+      const below = count(false);
+      g.ineq = above >= below ? '>' : '<';
+      score += Math.max(above, below) * 1000;
+    }
     if (g.ability === 'heavy') {
       const hit = new Set(r.hits.map((h) => h.id));
       for (const t of targets) {
@@ -242,6 +292,7 @@ export function chooseMove(state: MatchState, opts: ThinkOptions): BotMove {
         angle: parent.angle + rng.gaussian() * 0.1 * scale,
         dir: parent.dir,
         ...(parent.ability ? { ability: parent.ability } : {}),
+        ...(parent.ineq ? { ineq: parent.ineq } : {}),
         score: -Infinity,
       };
       g.score = evaluate(g);
@@ -260,5 +311,5 @@ export function chooseMove(state: MatchState, opts: ThinkOptions): BotMove {
     top.params = top.params.map((p) => p * (1 + rng.gaussian() * opts.aimError!));
     top.angle += rng.gaussian() * opts.aimError * 0.5;
   }
-  return { expr: exprOf(mode, top), angle: top.angle, dir: top.dir, expectedHit: top.score >= 900, ...(top.ability ? { ability: top.ability } : {}) };
+  return { expr: exprOf(mode, top), angle: top.angle, dir: top.dir, expectedHit: top.score >= 900, ...(top.ability ? { ability: top.ability } : {}), ...(top.ability === 'ineq' && top.ineq ? { ineq: top.ineq } : {}) };
 }

@@ -2,6 +2,8 @@ import { MAX_PLAYERS, type Dir, type ShotMode } from './constants';
 import { START_ENERGY, MAX_ENERGY, cleanAbilities, type AbilityId } from './abilities';
 import { assignColors } from './colors';
 import { generateCircles, placeSoldiers, type RockShapes, type SpawnSlot } from './map';
+import { addCover, generateMap } from './mapgen';
+import { PLANE_W } from './constants';
 import { cleanMap, type MapDef } from './maps';
 import { Rng } from './rng';
 import { Terrain, type Circle } from './terrain';
@@ -28,6 +30,14 @@ export interface MatchConfig {
   solidLines?: boolean;
   /** Admin overrides of ability energy costs, kept in the match so replays stay exact. */
   energyCosts?: Partial<Record<AbilityId, number>>;
+  /** y = f(x) lines go through asymptotes and come back from the other edge. On unless false. */
+  asymptotes?: boolean;
+  /** Cover rocks between enemy spawns: every pair (ranked), most pairs, or none (older replays). */
+  cover?: 'all' | 'most' | 'none';
+  /** The map generator: 2 is the one with layouts, stone and bouncy pads. Missing means the first one. */
+  mapGen?: 2;
+  /** Mirrored random maps: both halves the same. */
+  mirror?: boolean;
 }
 
 export interface PlayerSetup {
@@ -93,6 +103,11 @@ export interface ShotRecord {
   bounce?: { x: number; y: number; step: number };
   /** Where a Piercing Shot passed through rock, or through another line. */
   pierced?: { x: number; y: number; step: number };
+  /** Where the shot bounced off bouncy pads. */
+  pads?: { x: number; y: number; step: number }[];
+  /** Inequality: which side, and the shaded area once it settled (column x, top, bottom). */
+  ineq?: '>' | '<';
+  shade?: { step: number; cols: [number, number, number][] };
 }
 
 /** A Shield raised this round, and the hit it stopped, if any. */
@@ -120,7 +135,7 @@ export interface BeamRecord {
 }
 
 /** How a soldier was knocked out. */
-export type KillKind = 'shot' | 'beam' | 'hop' | 'heavy' | 'out';
+export type KillKind = 'shot' | 'beam' | 'hop' | 'heavy' | 'out' | 'shade';
 
 export interface KillRecord {
   id: number;
@@ -214,7 +229,8 @@ export function createMatch(config: MatchConfig, setups: PlayerSetup[]): MatchSt
   }
   let placed;
   try {
-    placed = placeSoldiers(rng, map ? map.circles : generateCircles(rng, config.rockShapes ?? 'circles', config.seed), slots, fixed);
+    if (!map && config.mapGen === 2) placed = placeOnNewMap(rng, config, slots);
+    else placed = placeSoldiers(rng, map ? map.circles : generateCircles(rng, config.rockShapes ?? 'circles', config.seed), slots, fixed);
   } catch {
     throw new RuleError('Too many players for one map.');
   }
@@ -242,7 +258,7 @@ export function createMatch(config: MatchConfig, setups: PlayerSetup[]): MatchSt
   });
 
   const state: MatchState = {
-    config: { kind: config.kind, mode: config.mode, seed: config.seed, ...(map ? { map } : {}), ...(config.freeEnergy ? { freeEnergy: true } : {}), ...(config.roundSeconds ? { roundSeconds: config.roundSeconds } : {}), ...(config.rockShapes === 'mixed' ? { rockShapes: 'mixed' as const } : {}), ...(config.solidLines === false ? { solidLines: false } : {}), ...(config.energyCosts && Object.keys(config.energyCosts).length ? { energyCosts: { ...config.energyCosts } } : {}) },
+    config: { kind: config.kind, mode: config.mode, seed: config.seed, ...(map ? { map } : {}), ...(config.freeEnergy ? { freeEnergy: true } : {}), ...(config.roundSeconds ? { roundSeconds: config.roundSeconds } : {}), ...(config.rockShapes === 'mixed' ? { rockShapes: 'mixed' as const } : {}), ...(config.solidLines === false ? { solidLines: false } : {}), ...(config.asymptotes === false ? { asymptotes: false } : {}), ...(config.cover ? { cover: config.cover } : {}), ...(config.mapGen ? { mapGen: config.mapGen } : {}), ...(config.mirror ? { mirror: true } : {}), ...(config.energyCosts && Object.keys(config.energyCosts).length ? { energyCosts: { ...config.energyCosts } } : {}) },
     players,
     soldiers,
     circles: placed.circles,
@@ -279,6 +295,42 @@ function shuffled<T>(items: T[], rng: Rng): T[] {
     [a[i], a[j]] = [a[j]!, a[i]!];
   }
   return a;
+}
+
+/**
+ * The second map generator: a layout, mirrored when asked (both halves and both teams' spawns
+ * match), then cover rocks so enemies don't start in a straight line of each other.
+ */
+function placeOnNewMap(rng: Rng, config: MatchConfig, slots: SpawnSlot[]): { circles: Circle[]; spots: { x: number; y: number }[] } {
+  const mirror = !!config.mirror;
+  const rocks = generateMap(config.seed, { shapes: config.rockShapes ?? 'mixed', mirror });
+  const cover = config.cover ?? 'most';
+  for (let attempt = 0; attempt < 12; attempt++) {
+    let placed = placeSoldiers(rng, rocks, slots);
+    // Mirrored team matches mirror the spawns too, so neither side starts better off.
+    const left = slots.map((s, i) => (s.side === 0 ? i : -1)).filter((i) => i >= 0);
+    const right = slots.map((s, i) => (s.side === 1 ? i : -1)).filter((i) => i >= 0);
+    if (mirror && left.length === right.length) {
+      const spots = [...placed.spots];
+      left.forEach((li, k) => {
+        const s = placed.spots[li]!;
+        spots[right[k]!] = { x: PLANE_W - s.x, y: s.y };
+      });
+      placed = { circles: placed.circles, spots };
+    }
+    if (cover === 'none') return placed;
+    const pairs: [number, number][] = [];
+    for (let i = 0; i < slots.length; i++) {
+      for (let j = i + 1; j < slots.length; j++) {
+        const enemies = slots[i]!.side === null || slots[i]!.side !== slots[j]!.side;
+        if (enemies) pairs.push([i, j]);
+      }
+    }
+    const circles = addCover(config.seed + attempt * 7919, placed.circles, placed.spots, pairs, cover, mirror);
+    if (circles) return { circles, spots: placed.spots };
+  }
+  // Ranked could not block every line: fall back to the plain placement rather than fail.
+  return placeSoldiers(rng, rocks, slots);
 }
 
 export function terrainOf(state: MatchState): Terrain {

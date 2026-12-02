@@ -5,6 +5,8 @@ import {
   BLAST_R,
   DRAW_STEPS_PER_SEC,
   HEAVY_BLAST_MULT,
+  INEQ_COL,
+  INEQ_SHOW_STEPS,
   WALL_R,
   FILL_R,
   NEXT_ROUND_DELAY_MS,
@@ -26,7 +28,8 @@ import {
   type ShotRecord,
 } from '@mathbattles/sim';
 import { drawHat } from './doodles';
-import { drawObstacle, obstacleStyle, type ObstacleStyle } from './obstacles';
+import { drawEmote } from './emotes';
+import { drawObstacle, drawPad, drawStone, obstacleStyle, type ObstacleStyle } from './obstacles';
 
 export type ThemeId = 'paper' | 'chalk' | 'blueprint';
 
@@ -107,6 +110,11 @@ interface ActiveRound {
   bounced: Set<number>;
   /** Piercing pass-throughs already shown, by shot index. */
   pierced: Set<number>;
+  /** Bouncy pad hits already shown. */
+  padsShown: Set<number>;
+  /** Inequality flashes and fills already started, by shot index. */
+  ineqFlashed: Set<number>;
+  ineqFilled: Set<number>;
   /** Shield pops already shown, by soldier id. */
   blocked: Set<number>;
   /** Kills already shown, by index in round.kills. */
@@ -176,6 +184,40 @@ interface Ring {
 }
 
 /** Draws a curve in a trail style. px maps x positions, for mirrored views. */
+/**
+ * Traces a path into the current canvas path, lifting the pen over gaps: a line that went off
+ * the field through an asymptote has NaN points there, and the line must not join across them.
+ */
+export function tracePath(c: CanvasRenderingContext2D, xs: ArrayLike<number>, ys: ArrayLike<number>, from: number, upto: number, stride: number, px: (x: number) => number = (x) => x): void {
+  let pen = false;
+  const visit = (i: number) => {
+    const x = xs[i]!;
+    const y = ys[i]!;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      pen = false;
+      return;
+    }
+    if (pen) c.lineTo(px(x), y);
+    else {
+      c.moveTo(px(x), y);
+      pen = true;
+    }
+  };
+  for (let i = from; i < upto; i += stride) {
+    // A stride can't jump over a gap: look at every point it skips for a missing one.
+    if (stride > 1 && pen) {
+      for (let k = i - stride + 1; k < i; k++) {
+        if (!Number.isFinite(ys[k]!)) {
+          pen = false;
+          break;
+        }
+      }
+    }
+    visit(i);
+  }
+  if (upto - 1 > from) visit(upto - 1);
+}
+
 export function strokeTrail(
   c: CanvasRenderingContext2D,
   xs: ArrayLike<number>,
@@ -190,13 +232,7 @@ export function strokeTrail(
   const trace = () => {
     const stride = Math.max(1, Math.floor(upto / 1800));
     c.beginPath();
-    c.moveTo(px(xs[0]!), ys[0]!);
-    for (let i = stride; i < upto; i += stride) {
-      const y = ys[i]!;
-      if (Number.isFinite(y)) c.lineTo(px(xs[i]!), y);
-    }
-    const last = upto - 1;
-    if (Number.isFinite(ys[last]!)) c.lineTo(px(xs[last]!), ys[last]!);
+    tracePath(c, xs, ys, 0, upto, stride, px);
   };
   c.save();
   c.lineJoin = 'round';
@@ -208,8 +244,7 @@ export function strokeTrail(
     for (let i = 0; i < upto - 1; i += seg) {
       c.strokeStyle = `hsl(${(i / 14) % 360} 90% 55%)`;
       c.beginPath();
-      c.moveTo(px(xs[i]!), ys[i]!);
-      for (let j = i; j < Math.min(upto, i + seg + 1); j += stride) c.lineTo(px(xs[j]!), ys[j]!);
+      tracePath(c, xs, ys, i, Math.min(upto, i + seg + 1), stride, px);
       c.stroke();
     }
     c.restore();
@@ -586,6 +621,13 @@ export class Stage {
   previewPatch: { x: number; y: number; r: number; kind: 'rock' | 'fill' } | null = null;
   /** Shield preview: a faint bubble on your own soldier. */
   previewShield: number | null = null;
+  /** Inequality preview: which side of the dotted line would be shaded. */
+  previewIneq: '>' | '<' | null = null;
+  /** Emotes floating over soldiers, by player. */
+  private emotes: { playerId: string; id: string; at: number }[] = [];
+  /** When each bouncy pad was last hit, by rock index, for its squash. */
+  private padSquash = new Map<number, number>();
+  private padSpringing = false;
   /** Shields up during the round being drawn, and whether each has popped yet. */
   private shieldsUp: { soldierId: number; popped: boolean }[] = [];
   /** Plays a named sound effect. */
@@ -808,6 +850,9 @@ export class Stage {
         hops,
         bounced: new Set(),
         pierced: new Set(),
+        padsShown: new Set(),
+        ineqFlashed: new Set(),
+        ineqFilled: new Set(),
         blocked: new Set(),
         shown: new Set(),
         combo: new Map(),
@@ -943,7 +988,10 @@ export class Stage {
     c.clearRect(0, 0, PLANE_W, PLANE_H);
     c.globalCompositeOperation = 'source-over';
     // A mirrored view flips each shape too, which for these symmetric shapes means turning it the other way.
-    this.circles.forEach((o, i) => drawObstacle(c, this.rockStyle, this.px(o.x), o.y, o.r, i, o.shape, this.mirror ? -(o.rot ?? 0) : o.rot ?? 0));
+    // Plain rock takes the board's design; stone and pads are drawn on top at the end, never carved.
+    this.circles.forEach((o, i) => {
+      if (!o.mat) drawObstacle(c, this.rockStyle, this.px(o.x), o.y, o.r, i, o.shape, this.mirror ? -(o.rot ?? 0) : o.rot ?? 0);
+    });
     const holes = this.past?.holes ?? this.holes;
     const rot = (o: Circle) => (this.mirror ? -(o.rot ?? 0) : o.rot ?? 0);
     holes.forEach((h, k) => {
@@ -983,7 +1031,23 @@ export class Stage {
       c.stroke();
     });
     c.globalCompositeOperation = 'source-over';
-    this.terrainDirty = false;
+    const dark = this.themeId !== 'paper';
+    const now = performance.now();
+    let squashing = false;
+    this.circles.forEach((o, i) => {
+      if (!o.mat) return;
+      const turn = this.mirror ? -(o.rot ?? 0) : o.rot ?? 0;
+      if (o.mat === 'stone') drawStone(c, this.px(o.x), o.y, o.r, o.shape, turn, dark);
+      else {
+        const since = now - (this.padSquash.get(i) ?? -1e9);
+        const squash = since < 320 ? Math.sin((since / 320) * Math.PI) * (1 - since / 320) : 0;
+        if (since < 320) squashing = true;
+        drawPad(c, this.px(o.x), o.y, o.r, o.shape, turn, squash, dark);
+      }
+    });
+    // Keep redrawing while a pad is still springing back.
+    this.padSpringing = squashing;
+    this.terrainDirty = this.padSpringing;
     const base = this.baseLayer.getContext('2d')!;
     const k = this.baseLayer.width / (PLANE_W + 2 * MARGIN);
     base.setTransform(k, 0, 0, k, MARGIN * k, MARGIN * k);
@@ -1088,6 +1152,8 @@ export class Stage {
       facing = aimingThis ? this.aimDir : this.faceDirs.get(s.id) ?? 1;
     } else {
       facing = this.mirror ? (owner?.team === 2 ? 1 : -1) : owner?.team === 2 ? -1 : 1;
+      // Aiming back toward your own side turns you around.
+      if (aimingThis && this.aimDir === -1) facing = -facing;
     }
     // In team matches a thin ring in the team's colour shows the side.
     if (this.state?.config.kind === 'teams' && owner && !owner.passive && !isTarget(owner.id) && !isAlly(owner.id)) {
@@ -1198,6 +1264,92 @@ export class Stage {
     };
     if (this.shot && !this.past) for (const sh of this.shieldsUp) if (!sh.popped) bubble(sh.soldierId, false);
     if (!this.shot && !this.past && this.previewShield !== null) bubble(this.previewShield, true);
+  }
+
+  /**
+   * Inequality: once the line lands it flashes for two seconds, then the shade sweeps out from the
+   * line, above for y > and below for y <, stopping at rock and other lines.
+   */
+  private drawIneq(c: CanvasRenderingContext2D, round: ActiveRound, shot: ActiveShot, i: number, reached: number, now: number): void {
+    const rec = shot.record;
+    if (!rec.ineq || reached < shot.steps) return;
+    const shade = rec.shade;
+    if (!shade || reached < shade.step) {
+      if (!round.ineqFlashed.has(i)) {
+        round.ineqFlashed.add(i);
+        this.onSfx?.('ineqFlash');
+      }
+      // The flash: the landed line pulses brightly.
+      c.save();
+      c.globalAlpha = 0.45 + 0.45 * Math.sin(now / 80);
+      c.shadowColor = shot.color;
+      c.shadowBlur = 14;
+      strokeTrail(c, shot.xs, shot.ys, shot.steps, shot.color, 'ink', true, (x) => this.px(x));
+      c.restore();
+      return;
+    }
+    if (!round.ineqFilled.has(i)) {
+      round.ineqFilled.add(i);
+      this.onSfx?.('ineqFill');
+      this.flash = Math.max(this.flash, 0.12);
+    }
+    // The shade sweeps out from the line over about a third of a second.
+    const p = reducedMotion() ? 1 : Math.min(1, (reached - shade.step) / 500);
+    const up = rec.ineq === '>';
+    // It fades out over its last half second on screen.
+    const fade = Math.max(0, Math.min(1, (shade.step + INEQ_SHOW_STEPS - reached) / 700));
+    c.save();
+    c.fillStyle = shot.color;
+    c.globalAlpha = 0.24 * fade;
+    c.beginPath();
+    for (const [cx, top, bottom] of shade.cols) {
+      const h = (bottom - top) * p;
+      const y = up ? bottom - h : top;
+      const x = this.mirror ? PLANE_W - (cx + 1) * INEQ_COL : cx * INEQ_COL;
+      c.rect(x, y, INEQ_COL, h);
+    }
+    c.fill();
+    // Hatching on top, so the shade reads as "this whole area" on every board.
+    c.globalAlpha = 0.5 * fade;
+    c.strokeStyle = shot.color;
+    c.lineWidth = 1;
+    c.beginPath();
+    for (const [cx, top, bottom] of shade.cols) {
+      if (cx % 5) continue;
+      const h = (bottom - top) * p;
+      const y = up ? bottom - h : top;
+      const x = this.mirror ? PLANE_W - (cx + 1) * INEQ_COL : cx * INEQ_COL;
+      for (let yy = y + ((cx * 3) % 10); yy < y + h; yy += 10) {
+        c.moveTo(x, yy);
+        c.lineTo(x + 7, yy - 7);
+      }
+    }
+    c.stroke();
+    c.restore();
+  }
+
+  /** Shows a hand-drawn emote over a player's soldier. */
+  showEmote(playerId: string, id: string): void {
+    this.emotes = [...this.emotes.filter((e) => e.playerId !== playerId), { playerId, id, at: performance.now() }];
+  }
+
+  private drawEmotes(c: CanvasRenderingContext2D, now: number): void {
+    const LIFE = 2500;
+    this.emotes = this.emotes.filter((e) => now - e.at < LIFE);
+    for (const e of this.emotes) {
+      const s = this.soldiers.find((q) => q.playerId === e.playerId && q.alive);
+      if (!s) continue;
+      const pos = this.riderPos.get(s.id) ?? s;
+      const age = now - e.at;
+      // Pops in, bobs a little, and fades at the end.
+      const pop = reducedMotion() ? 1 : Math.min(1, age / 160) * (1 + 0.15 * Math.max(0, 1 - age / 320));
+      c.save();
+      c.globalAlpha = Math.min(1, (LIFE - age) / 300);
+      c.translate(this.px(pos.x), pos.y - 38 - (reducedMotion() ? 0 : Math.sin(age / 260) * 2));
+      c.scale(pop, pop);
+      drawEmote(c, e.id, 0, 0, 40, age);
+      c.restore();
+    }
   }
 
   /** Removes the escaping soldier and its window layer. */
@@ -1666,6 +1818,7 @@ export class Stage {
       if (upto < shot.steps && !still && Number.isFinite(shot.ys[upto]!)) this.drawHead(c, shot.xs[upto]!, shot.ys[upto]!, shot.color);
     }
     for (const beam of round.beams) this.drawBeam(c, beam, reached, now, still);
+    round.shots.forEach((shot, i) => this.drawIneq(c, round, shot, i, reached, now));
 
     // Ricochet: a spark ring where the line bounced.
     round.shots.forEach((shot, i) => {
@@ -1675,6 +1828,30 @@ export class Stage {
       this.rings.push({ x: b.x, y: b.y, r: 9, at: now, color: shot.color, style: 'ring' });
       this.burst(b.x, b.y, 12, shot.color, 'spark', 2.5);
       this.onSfx?.('ricochet');
+    });
+
+    // Bouncy pads: a springy pop each time a line bounces off one.
+    round.shots.forEach((shot, i) => {
+      (shot.record.pads ?? []).forEach((b, k) => {
+        const key = i * 8 + k;
+        if (round.padsShown.has(key) || reached < b.step) return;
+        round.padsShown.add(key);
+        this.rings.push({ x: b.x, y: b.y, r: 12, at: now, color: '#14c2b0', style: 'ring' });
+        this.burst(b.x, b.y, 10, '#ff6b7a', 'spark', 2.6);
+        let best = -1;
+        let bestD = Infinity;
+        this.circles.forEach((o, j) => {
+          if (o.mat !== 'bouncy') return;
+          const d = Math.hypot(o.x - b.x, o.y - b.y) - o.r;
+          if (d < bestD) {
+            bestD = d;
+            best = j;
+          }
+        });
+        if (best >= 0) this.padSquash.set(best, performance.now());
+        this.terrainDirty = true;
+        this.onSfx?.('padBounce');
+      });
     });
 
     // Piercing: a glow where the line went through rock (or another line).
@@ -1776,6 +1953,7 @@ export class Stage {
         }
       } else if (s && s.alive) {
         this.knockOut(s, now, { color, blast: shot?.blast ?? 'ring', kills: n });
+        if (kill.kind === 'shade') this.float('SHADED!', this.px(s.x), s.y - 34, 30, color, now, 1500);
         if (kill.kind === 'hop') {
           this.float('HOP KILL!', this.px(s.x), s.y - 34, 30, color, now, 1500);
           this.onSfx?.('hopKill');
@@ -1850,13 +2028,30 @@ export class Stage {
       c.beginPath();
       const p = this.previewPath;
       const stride = Math.max(1, Math.floor(p.steps / 1200));
-      c.moveTo(this.px(p.xs[0]!), p.ys[0]!);
-      for (let i = stride; i < p.steps; i += stride) if (Number.isFinite(p.ys[i]!)) c.lineTo(this.px(p.xs[i]!), p.ys[i]!);
-      if (p.steps > 1 && Number.isFinite(p.ys[p.steps - 1]!)) c.lineTo(this.px(p.xs[p.steps - 1]!), p.ys[p.steps - 1]!);
+      tracePath(c, p.xs, p.ys, 0, p.steps, stride, (x) => this.px(x));
       c.stroke();
       c.restore();
     }
 
+    if (!this.past && this.previewIneq && this.previewPath) {
+      const p = this.previewPath;
+      const up = this.previewIneq === '>';
+      c.save();
+      c.strokeStyle = this.youId ? this.colorOf(this.youId) : theme.axis;
+      c.lineWidth = 2;
+      c.globalAlpha = 0.35;
+      c.beginPath();
+      const stride = Math.max(4, Math.floor(p.steps / 120));
+      for (let i = 0; i < p.steps; i += stride) {
+        const x = p.xs[i]!;
+        const y = p.ys[i]!;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        c.moveTo(this.px(x), y);
+        c.lineTo(this.px(x), y + (up ? -16 : 16));
+      }
+      c.stroke();
+      c.restore();
+    }
     if (!this.past && this.previewBlast) {
       const b = this.previewBlast;
       c.save();
@@ -1938,6 +2133,7 @@ export class Stage {
       // A soldier leaving in the cutscene is drawn only by the cutscene.
       for (const s of this.soldiers) if (s.id !== this.cutscene?.id) this.drawSoldier(c, s, now, theme);
       this.drawShields(c, now);
+      this.drawEmotes(c, now);
       this.drawEscape(now, theme);
     }
 

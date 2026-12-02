@@ -1,6 +1,6 @@
 /** Abilities change how one shot behaves. They cost energy, which builds up as a match goes on. */
 
-export type AbilityId = 'hop' | 'ricochet' | 'heavy' | 'pierce' | 'wall' | 'fill' | 'shield';
+export type AbilityId = 'hop' | 'ricochet' | 'heavy' | 'pierce' | 'wall' | 'fill' | 'shield' | 'ineq';
 
 export interface AbilityDef {
   id: AbilityId;
@@ -19,7 +19,15 @@ export const ABILITIES: readonly AbilityDef[] = [
   { id: 'wall', name: 'Rock Wall', energy: 35, price: 350 },
   { id: 'fill', name: 'Fill', energy: 30, price: 300 },
   { id: 'shield', name: 'Shield', energy: 60, price: 600 },
+  { id: 'ineq', name: 'Inequality', energy: 75, price: 750 },
 ];
+
+/** Inequality: after the line lands it flashes this long (2 seconds of drawing), then shades. */
+export const INEQ_FLASH_STEPS = 3000;
+/** Inequality shades in columns this many pixels wide. */
+export const INEQ_COL = 2;
+/** After it settles, the shade stays on screen this long (about 1.6 seconds). */
+export const INEQ_SHOW_STEPS = 2400;
 
 /** How many abilities a player brings into one match. */
 export const LOADOUT_SIZE = 3;

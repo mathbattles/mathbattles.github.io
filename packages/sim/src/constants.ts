@@ -46,7 +46,9 @@ export const BEAM_CUT_R = 5.5;
 
 export const MAX_FUNCTION_CHARS = 200;
 
-export type ShotMode = 'fn' | 'ode1' | 'ode2';
+export type ShotMode = 'fn' | 'ode1' | 'ode2' | 'polar' | 'param';
+/** Every shot mode, in menu order. */
+export const SHOT_MODES: readonly ShotMode[] = ['fn', 'ode1', 'ode2', 'polar', 'param'];
 export type Dir = 1 | -1;
 
 export function toGameX(px: number): number {

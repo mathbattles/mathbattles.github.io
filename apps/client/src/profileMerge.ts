@@ -16,6 +16,7 @@ export interface Mergeable {
   questsPaid: string[];
   learnDone: string[];
   abilitiesOwned?: string[];
+  emotesOwned?: string[];
   seasonXp: number;
   seasonPaid: number[];
   stars: Record<string, number>;
@@ -26,7 +27,7 @@ export interface Mergeable {
 }
 
 const NUMBERS = ['xp', 'sparks', 'matches', 'wins', 'kills', 'bestCombo', 'dailiesDone', 'lastWinDay', 'questDay', 'questWeek', 'seasonXp'] as const;
-const LISTS = ['owned', 'achievements', 'questsPaid', 'learnDone', 'abilitiesOwned'] as const;
+const LISTS = ['owned', 'achievements', 'questsPaid', 'learnDone', 'abilitiesOwned', 'emotesOwned'] as const;
 const NUMBER_LISTS = ['seasonPaid'] as const;
 const HIGHEST = ['stars', 'mastery', 'questProgress'] as const;
 

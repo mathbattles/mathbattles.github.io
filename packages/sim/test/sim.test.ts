@@ -54,6 +54,11 @@ import {
   cleanLoadout,
   terrainOf,
   NEAR_MISS_ENERGY,
+  INEQ_FLASH_STEPS,
+  MAT_STONE,
+  generateMap,
+  layoutFor,
+  lineOfSight,
   type MatchConfig,
   type PlayerSetup,
 } from '../src';
@@ -489,7 +494,7 @@ describe('replays', () => {
     removePlayer(m, 'b');
     const code = encodeReplay(makeReplay(m, setups));
     const back = decodeReplay(code)!;
-    expect(back.v).toBe(6);
+    expect(back.v).toBe(7);
     const again = replayStart(back);
     for (const a of back.actions) if (!again.over) applyAction(again, a);
     expect(again.soldiers.map((s) => s.alive)).toEqual(m.soldiers.map((s) => s.alive));
@@ -818,7 +823,7 @@ describe('replays with rock shapes', () => {
     const m = createMatch(cfg({ seed: 19, rockShapes: 'mixed' }), setups);
     resolveRound(m, [{ playerId: 'a', expr: 'x/4' }, { playerId: 'b', expr: 'x/6' }]);
     const back = decodeReplay(encodeReplay(makeReplay(m, setups)))!;
-    expect(back.v).toBe(6);
+    expect(back.v).toBe(7);
     expect(back.config.rockShapes).toBe('mixed');
     expect(replayStart(back).circles).toEqual(createMatch(cfg({ seed: 19, rockShapes: 'mixed' }), setups).circles);
   });
@@ -1003,7 +1008,7 @@ describe('replay version 6', () => {
     const m = createMatch(cfg({ seed: 5, energyCosts: { shield: 20 } }), setups);
     resolveRound(m, [{ playerId: 'a', expr: '', ability: 'shield' }, { playerId: 'b', expr: 'x/3' }]);
     const back = decodeReplay(encodeReplay(makeReplay(m, setups)))!;
-    expect(back.v).toBe(6);
+    expect(back.v).toBe(7);
     expect(back.config.energyCosts).toEqual({ shield: 20 });
     expect(back.config.solidLines).toBeUndefined();
     const again = replayStart(back);
@@ -1011,5 +1016,221 @@ describe('replay version 6', () => {
     expect(again.players.map((p) => p.energy)).toEqual(m.players.map((p) => p.energy));
     const off = createMatch(cfg({ seed: 5, solidLines: false }), setups);
     expect(decodeReplay(encodeReplay(makeReplay(off, setups)))!.config.solidLines).toBe(false);
+  });
+});
+
+describe('firing toward -x', () => {
+  it('works in team matches too', () => {
+    const m = board(createMatch(cfg({ kind: 'teams' }), duel), { a: [400, 200], b: [700, 400] });
+    const round = resolveRound(m, [{ playerId: 'a', expr: '0', dir: -1 }]);
+    expect(round.shots[0]!.dir).toBe(-1);
+    expect(round.shots[0]!.end.x).toBeLessThan(400);
+  });
+});
+
+describe('asymptotes', () => {
+  const shot = (expr: string, asymptotes: boolean, from = { x: 100, y: 225 }) => simulateShot({ mode: 'fn', expr, from, terrain: new Terrain([]), targets: [], asymptotes });
+  const gaps = (r: ReturnType<typeof shot>) => {
+    let n = 0;
+    let inGap = false;
+    for (let i = 0; i < r.steps; i++) {
+      const nan = !Number.isFinite(r.ys[i]!);
+      if (nan && !inGap) n++;
+      inGap = nan;
+    }
+    return n;
+  };
+  it('tan goes off the top and comes back from the bottom', () => {
+    const r = shot('tan(x)', true);
+    expect(gaps(r)).toBeGreaterThanOrEqual(1);
+    expect(r.steps).toBeGreaterThan(shot('tan(x)', false).steps);
+  });
+  it('1/x crosses its asymptote', () => {
+    expect(gaps(shot('1/x', true, { x: 300, y: 225 }))).toBe(1);
+  });
+  it('a parabola that leaves the field still ends where it left', () => {
+    const on = shot('x^2/4', true);
+    const off = shot('x^2/4', false);
+    expect(on.reason).toBe('edge');
+    expect(on.steps).toBe(off.steps);
+    expect(gaps(on)).toBe(0);
+  });
+  it('replays from before the rule keep ending at the edge', () => {
+    const m = createMatch(cfg({ asymptotes: false }), duel);
+    expect(m.config.asymptotes).toBe(false);
+  });
+});
+
+describe('calculus functions', () => {
+  it('knows the new functions, log bases and absolute value bars', () => {
+    expect(ev('sec(0)')).toBeCloseTo(1);
+    expect(ev('cot(pi/4)')).toBeCloseTo(1);
+    expect(ev('arctan(1)')).toBeCloseTo(Math.PI / 4);
+    expect(ev('cosh(0)')).toBeCloseTo(1);
+    expect(ev('floor(2.7)')).toBe(2);
+    expect(ev('sgn(-3)')).toBe(-1);
+    expect(ev('log_2(8)')).toBeCloseTo(3);
+    expect(ev('|0-5|')).toBe(5);
+    expect(ev('2|x|', -3)).toBe(6);
+    expect(ev('|x-1|+|x+1|', 0)).toBe(2);
+  });
+  it('polar and parametric shots check their own variables', () => {
+    expect(validate('6*sin(3*theta)', 'polar')).toBeNull();
+    expect(validate('θ/2', 'polar')).toBeNull();
+    expect(validate('x', 'polar')).not.toBeNull();
+    expect(validate('t;t^2/10', 'param')).toBeNull();
+    expect(validate('t', 'param')).not.toBeNull();
+    expect(validate('t;x', 'param')).not.toBeNull();
+  });
+  it('polar and parametric curves start at the soldier', () => {
+    const from = { x: 200, y: 200 };
+    for (const [mode, expr] of [['polar', '3+theta'], ['param', 't+4;t^2/10+2']] as const) {
+      const r = simulateShot({ mode, expr, from, terrain: new Terrain([]), targets: [] });
+      expect(Math.hypot(r.xs[0]! - from.x, r.ys[0]! - from.y)).toBeLessThan(1);
+      expect(r.steps).toBeGreaterThan(50);
+    }
+  });
+  it('a polar match plays a round', () => {
+    const m = board(createMatch(cfg({ mode: 'polar', kind: 'ffa' }), [...duel, { id: 'c', name: 'C', team: 2 }]), { a: [200, 225], b: [600, 100], c: [700, 400] });
+    const round = resolveRound(m, [{ playerId: 'a', expr: 'theta*2' }]);
+    expect(round.shots.length).toBe(1);
+  });
+});
+
+describe('Inequality', () => {
+  const setup = () => {
+    const m = createMatch(cfg({ seed: 3 }), [
+      { id: 'a', name: 'A', team: 1 }, { id: 't', name: 'T', team: 1 }, { id: 'b', name: 'B', team: 2 }, { id: 'c', name: 'C', team: 2 },
+    ]);
+    m.circles.length = 0;
+    const pos: Record<string, [number, number]> = { a: [100, 300], t: [300, 150], b: [400, 150], c: [560, 150] };
+    for (const p of m.players) {
+      const s = m.soldiers[p.soldierId]!;
+      [s.x, s.y] = pos[p.id]!;
+      p.abilities = ['hop', 'ineq'];
+      p.energy = 100;
+    }
+    m.circles.push({ x: 560, y: 230, r: 30 });
+    return m;
+  };
+  const who = (m: ReturnType<typeof setup>, id: number) => m.players.find((p) => p.soldierId === id)!.id;
+  it('shades above the line two seconds after it lands, knocking out enemies but not teammates or anyone behind rock', () => {
+    const m = setup();
+    const r = resolveRound(m, [{ playerId: 'a', expr: '0', ability: 'ineq', ineq: '>' }]);
+    const shot = r.shots[0]!;
+    expect(shot.ineq).toBe('>');
+    expect(shot.shade!.step).toBe(shot.steps + INEQ_FLASH_STEPS);
+    expect(r.kills.map((k) => [who(m, k.id), k.kind])).toEqual([['b', 'shade']]);
+  });
+  it('shading below catches nobody above the line', () => {
+    const m = setup();
+    const r = resolveRound(m, [{ playerId: 'a', expr: '0', ability: 'ineq', ineq: '<' }]);
+    expect(r.kills.length).toBe(0);
+  });
+  it('another player’s line stops the shade', () => {
+    const m = setup();
+    // T's flat line at y = 150 is drawn under B; with it there, the shade stops below B.
+    const t = m.soldiers[m.players.find((p) => p.id === 't')!.soldierId]!;
+    t.y = 200;
+    t.x = 150;
+    const r = resolveRound(m, [{ playerId: 'a', expr: '0', ability: 'ineq', ineq: '>' }, { playerId: 't', expr: '0' }]);
+    expect(r.kills.some((k) => who(m, k.id) === 'b')).toBe(false);
+  });
+  it('only works in y = f(x) matches', () => {
+    const m = board(createMatch(cfg({ mode: 'polar', kind: 'ffa' }), [...duel, { id: 'c', name: 'C', team: 2 }]), { a: [200, 225], b: [600, 100], c: [700, 400] });
+    m.players.forEach((p) => { p.abilities = ['hop', 'ineq']; p.energy = 100; });
+    const r = resolveRound(m, [{ playerId: 'a', expr: 'theta', ability: 'ineq' }]);
+    expect(r.shots[0]!.ability).toBeUndefined();
+    expect(m.players.find((p) => p.id === 'a')!.energy).toBeGreaterThanOrEqual(100 - 1);
+  });
+});
+
+describe('new maps', () => {
+  it('each seed always makes the same map, and mirrored maps match on both sides', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      expect(generateMap(seed, { shapes: 'mixed', mirror: false })).toEqual(generateMap(seed, { shapes: 'mixed', mirror: false }));
+      const m = generateMap(seed, { shapes: 'mixed', mirror: true });
+      for (const c of m) expect(m.some((o) => Math.abs(o.x - (PLANE_W - c.x)) < 0.01 && o.y === c.y && o.r === c.r)).toBe(true);
+    }
+  });
+  it('every layout appears', () => {
+    const seen = new Set(Array.from({ length: 80 }, (_, i) => layoutFor(i)));
+    expect([...seen].sort()).toEqual(['caves', 'classic', 'clusters', 'walls']);
+  });
+  it('ranked blocks every straight line between enemies, with mirrored spawns', () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const m = createMatch(cfg({ seed, mapGen: 2, cover: 'all', mirror: true, rockShapes: 'mixed' }), duel);
+      const [s0, s1] = m.soldiers;
+      expect(lineOfSight(terrainOf(m), s0!, s1!)).toBe(false);
+      expect(s0!.x + s1!.x).toBeCloseTo(PLANE_W);
+    }
+  });
+  it('casual blocks most straight lines, not all', () => {
+    let open = 0;
+    let pairs = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const m = createMatch(cfg({ seed, kind: 'ffa', mapGen: 2, cover: 'most', rockShapes: 'mixed' }), [...duel, { id: 'c', name: 'C', team: 1 }]);
+      const ss = m.soldiers;
+      for (let i = 0; i < ss.length; i++) for (let j = i + 1; j < ss.length; j++) {
+        pairs++;
+        if (lineOfSight(terrainOf(m), ss[i]!, ss[j]!)) open++;
+      }
+    }
+    expect(open).toBeGreaterThan(0);
+    expect(open / pairs).toBeLessThan(0.35);
+  });
+  it('stone survives blasts; plain rock does not', () => {
+    const t = new Terrain([{ x: 100, y: 100, r: 30, mat: 'stone' }, { x: 300, y: 100, r: 30 }]);
+    t.carve(100, 100, 20);
+    t.carve(300, 100, 20);
+    expect(t.solidAt(100, 100)).toBe(true);
+    expect(t.solidAt(300, 100)).toBe(false);
+    expect(t.materialAt(100, 100)).toBe(MAT_STONE);
+  });
+  it('a bouncy pad throws a shot back instead of stopping it', () => {
+    const terrain = new Terrain([{ x: 400, y: 225, r: 20, mat: 'bouncy' }]);
+    const r = simulateShot({ mode: 'fn', expr: '0', from: { x: 100, y: 225 }, terrain, targets: [] });
+    expect(r.pads?.length).toBe(1);
+    expect(r.end.x).toBeLessThan(380);
+  });
+  it('a shot bounces off pads at most three times', () => {
+    const terrain = new Terrain([{ x: 300, y: 225, r: 20, mat: 'bouncy' }, { x: 60, y: 225, r: 20, mat: 'bouncy' }]);
+    const r = simulateShot({ mode: 'fn', expr: '0', from: { x: 150, y: 225 }, terrain, targets: [] });
+    expect(r.pads!.length).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('replay version 7', () => {
+  it('keeps new rules, the map generator and Inequality sides; version 6 decodes with the old rules', () => {
+    const setups: PlayerSetup[] = [{ id: 'a', name: 'A', team: 1, abilities: ['hop', 'ineq'] }, { id: 'b', name: 'B', team: 2 }];
+    const m = createMatch(cfg({ seed: 9, mapGen: 2, cover: 'all', mirror: true, rockShapes: 'mixed' }), setups);
+    m.players.forEach((p) => (p.energy = 100));
+    resolveRound(m, [{ playerId: 'a', expr: 'x/5', ability: 'ineq', ineq: '<' }, { playerId: 'b', expr: 'x/7', dir: -1 }]);
+    const code = encodeReplay(makeReplay(m, setups));
+    const back = decodeReplay(code)!;
+    expect(back.v).toBe(7);
+    expect(back.config.mapGen).toBe(2);
+    expect(back.config.mirror).toBe(true);
+    expect(back.config.cover).toBe('all');
+    const shot = back.actions[0]!;
+    expect(shot.a === 'r' && shot.shots.find((s) => s.a === 'ineq')?.q).toBe('<');
+    expect(replayStart(back).circles).toEqual(createMatch(cfg({ seed: 9, mapGen: 2, cover: 'all', mirror: true, rockShapes: 'mixed' }), setups).circles);
+    // The same bytes marked version 6, with the new rule bits cleared, decode as an older match.
+    const bytes = Uint8Array.from(atob(code.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
+    bytes[0] = 6;
+    bytes[3] = bytes[3]! & 3;
+    let bin = '';
+    bytes.forEach((b) => (bin += String.fromCharCode(b)));
+    const old = decodeReplay(btoa(bin).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, ''))!;
+    expect(old.v).toBe(6);
+    expect(old.config.asymptotes).toBe(false);
+    expect(old.config.mapGen).toBeUndefined();
+  });
+  it('polar and parametric modes round-trip', () => {
+    for (const mode of ['polar', 'param'] as const) {
+      const m = createMatch(cfg({ seed: 4, mode }), duel);
+      resolveRound(m, [{ playerId: 'a', expr: mode === 'polar' ? 'theta' : 't;t/2' }]);
+      expect(decodeReplay(encodeReplay(makeReplay(m, duel)))!.config.mode).toBe(mode);
+    }
   });
 });

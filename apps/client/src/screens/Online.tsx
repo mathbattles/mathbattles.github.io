@@ -5,6 +5,7 @@ import { replayCode } from '../replayLinks';
 import { ROUND_SECONDS } from '@mathbattles/sim';
 import { Icon } from './Icons';
 import { MapCodeBox } from './MapCode';
+import { ModePicker } from './ModePicker';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { authState, useAuth } from '../auth';
 import { NetSession } from '../game/session';
@@ -296,6 +297,7 @@ function RoomInner({ code, ranked, watch }: { code: string; ranked?: boolean; wa
                     />
                   ) : <strong>{st.map?.name ?? 'Random map'}</strong>}
                 </span>
+                <ModePicker value={st.mode} disabled={!isHost} onChange={(m) => set({ mode: m })} />
                 <span class="dd-field">{t('timer.label')}{' '}
                   <Dropdown
                     label={t('timer.label')}

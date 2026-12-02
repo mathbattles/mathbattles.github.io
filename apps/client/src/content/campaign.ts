@@ -94,7 +94,7 @@ export const LEVELS: Level[] = RAW.flatMap((chapter, c) =>
 export function buildLevel(level: LevelShape): SoloDef {
   const shooter = { x: toPxX(level.from[0]), y: toPxY(level.from[1]) };
   const base = (circles: Circle[] = []) =>
-    simulateShot({ mode: level.mode, expr: level.solution, angle: level.angle, dir: level.dir, from: shooter, terrain: new Terrain(circles), targets: [] });
+    simulateShot({ mode: level.mode, expr: level.solution, angle: level.angle, dir: level.dir, from: shooter, terrain: new Terrain(circles), targets: [], asymptotes: true });
   const path = base();
   const curveAt = (gx: number): number => {
     const px = toPxX(gx);

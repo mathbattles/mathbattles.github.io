@@ -1,4 +1,4 @@
-import { MAX_FUNCTION_CHARS } from './constants';
+import { MAX_FUNCTION_CHARS, type ShotMode } from './constants';
 
 /** Compiled expression: (x, y, dy) => value. May return NaN or Infinity. */
 export type CompiledFn = (x: number, y: number, dy: number) => number;
@@ -26,10 +26,30 @@ const FUNCS: Record<string, (a: number) => number> = {
   tan: Math.tan,
   tg: Math.tan,
   exp: Math.exp,
+  // The calculus update: reciprocal, inverse and hyperbolic trig, and rounding.
+  sec: (a) => 1 / Math.cos(a),
+  csc: (a) => 1 / Math.sin(a),
+  cot: (a) => 1 / Math.tan(a),
+  asin: Math.asin,
+  arcsin: Math.asin,
+  acos: Math.acos,
+  arccos: Math.acos,
+  atan: Math.atan,
+  arctan: Math.atan,
+  sinh: Math.sinh,
+  cosh: Math.cosh,
+  tanh: Math.tanh,
+  floor: Math.floor,
+  ceil: Math.ceil,
+  sign: Math.sign,
+  sgn: Math.sign,
 };
 const CONSTS: Record<string, number> = { e: Math.E, pi: Math.PI };
-const VARS = new Set(['x', 'y', "y'"]);
-const IDS = ["y'", ...Object.keys(FUNCS), 'pi', 'x', 'y', 'e'].sort((a, b) => b.length - a.length);
+/** Variables: x, y and y' for curves, theta for polar shots, t for parametric shots. */
+export type ShotVar = 'x' | 'y' | "y'" | 'theta' | 't';
+const VARS = new Set<string>(['x', 'y', "y'", 'theta', 't']);
+// log_b(x) is a logarithm with base b. θ is typed straight in as theta.
+const IDS = ["y'", ...Object.keys(FUNCS), 'log_', 'pi', 'x', 'y', 'e', 'theta', 'θ', 't'].sort((a, b) => b.length - a.length);
 
 function tokenize(src: string): Tok[] {
   const out: Tok[] = [];
@@ -45,9 +65,9 @@ function tokenize(src: string): Tok[] {
       i += m[0].length;
       continue;
     }
-    if ('+-*/^()'.includes(c)) { out.push({ t: 'op', v: c, p: i }); i++; continue; }
+    if ('+-*/^()|'.includes(c)) { out.push({ t: 'op', v: c, p: i }); i++; continue; }
     const id = IDS.find((n) => s.startsWith(n, i));
-    if (id) { out.push({ t: 'id', v: id, p: i }); i += id.length; continue; }
+    if (id) { out.push({ t: 'id', v: id === 'θ' ? 'theta' : id, p: i }); i += id.length; continue; }
     throw new ParseError(`"${src[i]}" isn't something I can read here`, i);
   }
   return out;
@@ -55,7 +75,7 @@ function tokenize(src: string): Tok[] {
 
 export interface ParseOptions {
   /** Which variables are allowed. Defaults to all of x, y, y'. */
-  vars?: ReadonlyArray<'x' | 'y' | "y'">;
+  vars?: ReadonlyArray<ShotVar>;
 }
 
 /**
@@ -74,6 +94,8 @@ export function compile(src: string, opts: ParseOptions = {}): CompiledFn {
   const peek = () => toks[pos];
   const isOp = (v: string) => { const t = peek(); return !!t && t.t === 'op' && t.v === v; };
   const here = () => peek()?.p ?? src.length;
+  // Inside |...| a bar closes the value instead of starting a new one.
+  let absDepth = 0;
 
   function expr(): CompiledFn {
     let l = term();
@@ -89,7 +111,7 @@ export function compile(src: string, opts: ParseOptions = {}): CompiledFn {
     const t = peek();
     if (!t) return false;
     if (t.t === 'num' || t.t === 'id') return true;
-    return t.t === 'op' && t.v === '(';
+    return t.t === 'op' && (t.v === '(' || (t.v === '|' && absDepth === 0));
   }
 
   function term(): CompiledFn {
@@ -138,10 +160,29 @@ export function compile(src: string, opts: ParseOptions = {}): CompiledFn {
         pos++;
         return inner;
       }
+      if (t.v === '|') {
+        // |x| is the absolute value.
+        pos++;
+        absDepth++;
+        const inner = expr();
+        absDepth--;
+        if (!isOp('|')) throw new ParseError('Missing closing |', here());
+        pos++;
+        return (x, y, d) => Math.abs(inner(x, y, d));
+      }
       throw new ParseError(t.v === ')' ? 'Extra )' : `"${t.v}" needs a value before it`, t.p);
     }
     pos++;
     const name = t.v;
+    if (name === 'log_') {
+      // log_b(x): a logarithm with base b, written as a number straight after log_.
+      const b = peek();
+      if (!b || b.t !== 'num') throw new ParseError('Write the base after log_, like log_2(x)', here());
+      pos++;
+      const lnBase = Math.log(b.v);
+      const arg = unaryArg('log_' + b.v, t.p);
+      return (x, y, d) => Math.log(arg(x, y, d)) / lnBase;
+    }
     const fn = FUNCS[name];
     if (fn) {
       const arg = unaryArg(name, t.p);
@@ -153,7 +194,8 @@ export function compile(src: string, opts: ParseOptions = {}): CompiledFn {
       if (!allowed.has(name)) {
         throw new ParseError(`${name} can't be used in this mode`, t.p);
       }
-      if (name === 'x') return (x) => x;
+      // theta and t take the first slot, like x: each mode has just one of them.
+      if (name === 'x' || name === 'theta' || name === 't') return (x) => x;
       if (name === 'y') return (_x, y) => y;
       return (_x, _y, d) => d;
     }
@@ -173,16 +215,52 @@ export function compile(src: string, opts: ParseOptions = {}): CompiledFn {
   return result;
 }
 
-export function varsForMode(mode: 'fn' | 'ode1' | 'ode2'): ReadonlyArray<'x' | 'y' | "y'"> {
+export function varsForMode(mode: ShotMode): ReadonlyArray<ShotVar> {
   if (mode === 'fn') return ['x'];
   if (mode === 'ode1') return ['x', 'y'];
+  if (mode === 'polar') return ['theta'];
+  if (mode === 'param') return ['t'];
   return ['x', 'y', "y'"];
 }
 
-/** Returns an error message for an expression, or null if it parses. */
-export function validate(src: string, mode: 'fn' | 'ode1' | 'ode2'): { message: string; position: number } | null {
+/** A parametric shot is written as two functions of t, "x(t);y(t)". */
+export function splitParam(src: string): [string, string] | null {
+  const parts = src.split(';');
+  if (parts.length !== 2) return null;
+  return [parts[0]!.trim(), parts[1]!.trim()];
+}
+
+/** A curve of the shot parameter (theta or t): offsets in field units. */
+export type CurveFn = (s: number) => [number, number];
+
+/** Compiles a polar r = f(theta) or a parametric x(t);y(t) shot into points along the curve. */
+export function compileCurve(mode: 'polar' | 'param', src: string): CurveFn {
+  if (mode === 'polar') {
+    const r = compile(src, { vars: ['theta'] });
+    return (th) => {
+      const v = r(th, 0, 0);
+      return [v * Math.cos(th), v * Math.sin(th)];
+    };
+  }
+  const parts = splitParam(src);
+  if (!parts || !parts[0] || !parts[1]) throw new ParseError('Write both parts, like t ; t^2', 0);
+  const fx = compile(parts[0], { vars: ['t'] });
+  let gy: CompiledFn;
   try {
-    compile(src, { vars: varsForMode(mode) });
+    gy = compile(parts[1], { vars: ['t'] });
+  } catch (e) {
+    // Point the error at the second part.
+    if (e instanceof ParseError) throw new ParseError(e.message, e.position + parts[0].length + 1);
+    throw e;
+  }
+  return (t) => [fx(t, 0, 0), gy(t, 0, 0)];
+}
+
+/** Returns an error message for an expression, or null if it parses. */
+export function validate(src: string, mode: ShotMode): { message: string; position: number } | null {
+  try {
+    if (mode === 'polar' || mode === 'param') compileCurve(mode, src);
+    else compile(src, { vars: varsForMode(mode) });
     return null;
   } catch (e) {
     if (e instanceof ParseError) return { message: e.message, position: e.position };

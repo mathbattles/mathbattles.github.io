@@ -193,6 +193,29 @@ export interface Achievement {
   reward: number;
 }
 
+/** Hand-drawn emotes shown over your soldier during a match. Four are free, the rest are in the shop. */
+export interface EmoteDef {
+  id: string;
+  name: string;
+  /** Sparks; 0 means everyone has it. */
+  price: number;
+}
+export const EMOTES: readonly EmoteDef[] = [
+  { id: 'wave', name: 'Wave', price: 0 },
+  { id: 'gg', name: 'GG', price: 0 },
+  { id: 'nice', name: 'Nice shot', price: 0 },
+  { id: 'think', name: 'Thinking', price: 0 },
+  { id: 'laugh', name: 'Laugh', price: 150 },
+  { id: 'shock', name: 'Shocked', price: 150 },
+  { id: 'sweat', name: 'Sweat', price: 150 },
+  { id: 'clap', name: 'Clap', price: 200 },
+  { id: 'heart', name: 'Heart', price: 200 },
+  { id: 'crown', name: 'Crown', price: 400 },
+];
+export const EMOTE_IDS: readonly string[] = EMOTES.map((e) => e.id);
+/** Emotes can be sent this often, at most. */
+export const EMOTE_COOLDOWN_MS = 3000;
+
 export const ACHIEVEMENTS: Achievement[] = [
   { id: 'first-bot-win', name: 'Proof of Concept', detail: 'Beat a bot', reward: 25 },
   { id: 'first-online-win', name: 'Peer Reviewed', detail: 'Win an online match', reward: 50 },

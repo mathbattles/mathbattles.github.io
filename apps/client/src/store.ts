@@ -17,7 +17,7 @@ import {
   type ShotMode,
   ABILITIES,
   cleanAbilities,
-  type AbilityId, FREE_ABILITIES, LOADOUT_SIZE, cleanLoadout } from '@mathbattles/sim';
+  type AbilityId, FREE_ABILITIES, LOADOUT_SIZE, cleanLoadout, EMOTES } from '@mathbattles/sim';
 import { mergeProgress } from './profileMerge';
 import type { ThemeId } from './render/stage';
 
@@ -71,6 +71,10 @@ export interface Profile {
   /** On-screen math keys: automatic on touch screens, always, or never. */
   mathKeys: 'auto' | 'on' | 'off';
   chatOff: boolean;
+  /** Emotes bought in the shop (the free ones are always there). */
+  emotesOwned: string[];
+  /** Hide other players' emotes. */
+  hideEmotes: boolean;
   analytics: 'unset' | 'yes' | 'no';
   /** Interface size, from 0.6 to 1.5. */
   uiScale: number;
@@ -117,7 +121,7 @@ function fresh(): Profile {
     equipped: { hat: 'hat-none', trail: 'trail-ink', title: 'title-none', blast: 'blast-ring', obstacle: 'obstacle-candy' },
     stars: {},
     achievements: [],
-    mastery: { fn: 0, ode1: 0, ode2: 0 },
+    mastery: { fn: 0, ode1: 0, ode2: 0, polar: 0, param: 0 },
     questDay: 0,
     questWeek: 0,
     questProgress: {},
@@ -147,6 +151,8 @@ function fresh(): Profile {
     musicTrack: -1,
     mathKeys: 'auto',
     chatOff: false,
+    emotesOwned: [],
+    hideEmotes: false,
     analytics: 'unset',
     // Narrow screens start a little smaller, so more of the game fits.
     uiScale: typeof window !== 'undefined' && window.innerWidth < 520 ? 0.9 : 1,
@@ -199,7 +205,7 @@ export function saveProfile(): void {
 
 /** Settings that belong to this device, not to whoever is signed in. */
 function deviceSettings(p: Profile) {
-  return { guestToken: p.guestToken, theme: p.theme, lookVersion: p.lookVersion, muted: p.muted, sfxVolume: p.sfxVolume, music: p.music, musicVolume: p.musicVolume, musicTrack: p.musicTrack, mathKeys: p.mathKeys, chatOff: p.chatOff, analytics: p.analytics, ageBand: p.ageBand, uiScale: p.uiScale, gameText: p.gameText };
+  return { guestToken: p.guestToken, theme: p.theme, lookVersion: p.lookVersion, muted: p.muted, sfxVolume: p.sfxVolume, music: p.music, musicVolume: p.musicVolume, musicTrack: p.musicTrack, mathKeys: p.mathKeys, chatOff: p.chatOff, hideEmotes: p.hideEmotes, analytics: p.analytics, ageBand: p.ageBand, uiScale: p.uiScale, gameText: p.gameText };
 }
 
 /**
@@ -300,6 +306,22 @@ export function buy(id: string): string | null {
 /** Abilities this player owns, always including the free ones. */
 export function ownedAbilities(): AbilityId[] {
   return cleanAbilities(profile.abilitiesOwned);
+}
+
+/** Emotes this player can use: the free ones and any bought. */
+export function ownedEmotes(): string[] {
+  return EMOTES.filter((e) => e.price === 0 || (profile.emotesOwned ?? []).includes(e.id)).map((e) => e.id);
+}
+
+export function buyEmote(id: string): string | null {
+  const e = EMOTES.find((x) => x.id === id);
+  if (!e) return 'That emote no longer exists';
+  if (ownedEmotes().includes(id)) return null;
+  if (profile.sparks < e.price) return `You need ${e.price - profile.sparks} more Sparks`;
+  profile.sparks -= e.price;
+  profile.emotesOwned = [...(profile.emotesOwned ?? []), id];
+  saveProfile();
+  return null;
 }
 
 export function buyAbility(id: AbilityId): string | null {
@@ -485,7 +507,7 @@ export function recordMatch(m: MatchRewardInput): { xp: number; sparks: number; 
   profile.matches++;
   profile.kills += m.kills;
   profile.bestCombo = Math.max(profile.bestCombo, m.bestCombo);
-  profile.mastery[m.mode] += m.kills;
+  profile.mastery[m.mode] = (profile.mastery[m.mode] ?? 0) + m.kills;
   if (m.won) {
     profile.wins++;
     profile.lastWinDay = today;

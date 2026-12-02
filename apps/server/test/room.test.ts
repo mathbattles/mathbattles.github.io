@@ -428,3 +428,39 @@ describe('loadouts and admin energy costs', () => {
     expect(bots[1]!.abilities.length).toBeGreaterThan(3);
   });
 });
+
+describe('emotes and new maps', () => {
+  it('emotes go to everyone during a match, at most one every few seconds', () => {
+    const h = startDuel();
+    const count = () => (h.sent['b'] ?? []).filter((m) => m.t === 'emote').length;
+    h.msg('a', { t: 'emote', id: 'wave' });
+    expect(count()).toBe(1);
+    h.msg('a', { t: 'emote', id: 'gg' });
+    expect(count()).toBe(1);
+    h.clock.t += 3100;
+    h.msg('a', { t: 'emote', id: 'gg' });
+    expect(count()).toBe(2);
+    // Made-up emotes are ignored.
+    h.clock.t += 3100;
+    h.msg('a', { t: 'emote', id: 'not-an-emote' });
+    expect(count()).toBe(2);
+  });
+  it('ranked uses the new mirrored maps with every straight line covered', () => {
+    const h = harness({ ranked: true, rankedPair: ['g:1', 'g:2'] });
+    h.join('a', '1');
+    h.join('b', '2');
+    expect(h.room.state!.config.mapGen).toBe(2);
+    expect(h.room.state!.config.cover).toBe('all');
+    expect(h.room.state!.config.mirror).toBe(true);
+  });
+  it('rooms can switch to polar and parametric modes, but not the old modes', () => {
+    const h = harness();
+    h.join('a', 'tokA');
+    h.room.handle('a', { t: 'settings', settings: { mode: 'polar' } });
+    expect(h.room.settings.mode).toBe('polar');
+    h.room.handle('a', { t: 'settings', settings: { mode: 'ode2' } });
+    expect(h.room.settings.mode).toBe('polar');
+    h.room.handle('a', { t: 'settings', settings: { mode: 'param' } });
+    expect(h.room.settings.mode).toBe('param');
+  });
+});

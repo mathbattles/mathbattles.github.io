@@ -1148,3 +1148,14 @@ button.ability-choice:disabled { opacity: .5; }
 /* With many abilities the menu scrolls instead of running off the field. */
 .ability-menu { max-height: min(68vh, 30rem); overflow-y: auto; overscroll-behavior: contain; }
 .ability-menu .ability-menu-head { position: sticky; top: 0; z-index: 1; background: var(--card); }
+
+/* Inequality: the label becomes a button that switches between y > and y <. */
+.ineq-toggle { font-weight: 800; font-size: 1.1em; padding: .1rem .55rem; border: 2.5px solid currentColor; border-radius: 10px; background: var(--card); min-width: 3.4rem; }
+
+/* Emotes: a small button by the direction buttons, opening a wheel of hand-drawn emotes. */
+.emote-anchor { position: relative; display: inline-flex; }
+.emote-wheel { position: absolute; bottom: calc(100% + .4rem); left: 0; z-index: 7; display: grid; grid-template-columns: repeat(5, auto); gap: .3rem; padding: .5rem; width: max-content; }
+.emote-choice { padding: .15rem; min-width: 0; line-height: 0; }
+.emote-cool { grid-column: 1 / -1; text-align: center; }
+.emote-thumb { display: block; }
+.shop-emotes .item { align-items: center; }

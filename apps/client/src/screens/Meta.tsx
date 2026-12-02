@@ -1,4 +1,4 @@
-import { ACHIEVEMENTS, COSMETICS, levelFromXp, rankFor, type Cosmetic, type CosmeticKind } from '@mathbattles/sim';
+import { ACHIEVEMENTS, COSMETICS, EMOTES, levelFromXp, rankFor, type Cosmetic, type CosmeticKind } from '@mathbattles/sim';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { authState, setAnalyticsConsent, useAuth } from '../auth';
 import { fetchLeaderboard, serverReachable, type LeaderRow } from '../net/api';
@@ -6,7 +6,8 @@ import { runDemo } from '../render/demo';
 import { drawHat } from '../render/doodles';
 import { drawObstacle, obstacleStyle } from '../render/obstacles';
 import { Stage, THEMES, drawBlast, strokeTrail, type ThemeId } from '../render/stage';
-import { UI_SCALE_MAX, UI_SCALE_MIN, buy, cosmeticValue, equip, profile, saveProfile, setUiScale } from '../store';
+import { UI_SCALE_MAX, UI_SCALE_MIN, buy, buyEmote, cosmeticValue, equip, ownedEmotes, profile, saveProfile, setUiScale } from '../store';
+import { EmoteThumb } from './Emotes';
 import { Dropdown } from './Dropdown';
 import { LANGS, browserLang, isLang, setLanguage, t, useLang } from '../i18n';
 import { AccountPanel } from './Account';
@@ -231,6 +232,32 @@ export function Shop() {
               <div class="shop">{shopOrder(COSMETICS.filter((c) => c.kind === k && !c.season)).map(item)}</div>
             </div>
           ))}
+          <div class="sheet shop-emotes">
+            <h3>{t('emote.title')}</h3>
+            <p class="muted small-note">{t('emote.intro')}</p>
+            <div class="shop">
+              {EMOTES.map((e) => {
+                const has = ownedEmotes().includes(e.id);
+                return (
+                  <div class="item">
+                    <EmoteThumb id={e.id} size={64} />
+                    <strong>{e.name}</strong>
+                    {has ? <span class="muted small-note">{e.price === 0 ? t('emote.free') : t('emote.owned')}</span> : (
+                      <button
+                        class="small"
+                        data-sfx="none"
+                        onClick={() => {
+                          const problem = buyEmote(e.id);
+                          setError(problem ?? '');
+                          sound(problem ? 'error' : 'buy', profile.muted);
+                        }}
+                      >Buy for {e.price} Sparks</button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -411,6 +438,7 @@ export function Settings() {
       <div class="sheet">
         <h3>{t('settings.chat')}</h3>
         <label class="check"><input type="checkbox" checked={profile.chatOff} onChange={(e) => { profile.chatOff = (e.target as HTMLInputElement).checked; saveProfile(); }} /> {t('settings.hideChat')}</label>
+        <label class="check"><input type="checkbox" checked={!!profile.hideEmotes} onChange={(e) => { profile.hideEmotes = (e.target as HTMLInputElement).checked; saveProfile(); }} /> {t('settings.hideEmotes')}</label>
       </div>
       <div class="sheet">
         <h3>{t('settings.analytics')}</h3>

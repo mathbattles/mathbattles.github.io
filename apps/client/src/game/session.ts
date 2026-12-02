@@ -45,6 +45,7 @@ import {
 import type { Stage } from '../render/stage';
 import { serverText } from '../i18n';
 import { notify } from '../screens/Notices';
+import { profile } from '../store';
 
 export type { Draft };
 
@@ -55,7 +56,7 @@ export interface ShotPath {
 }
 
 /** Rebuilds each shot's drawn path from the board as the round fired. */
-export function roundPaths(board: { circles: Circle[]; holes: Circle[] }, round: RoundRecord): ShotPath[] {
+export function roundPaths(board: { circles: Circle[]; holes: Circle[] }, round: RoundRecord, config?: { asymptotes?: boolean }): ShotPath[] {
   const terrain = new Terrain(board.circles, board.holes);
   return round.shots.map((shot) => {
     try {
@@ -70,6 +71,7 @@ export function roundPaths(board: { circles: Circle[]; holes: Circle[] }, round:
         targets: [],
         ricochet: shot.ability === 'ricochet',
         pierce: shot.ability === 'pierce',
+        asymptotes: config?.asymptotes !== false,
       });
       return { xs: path.xs, ys: path.ys, steps: Math.min(path.steps, shot.steps) };
     } catch {
@@ -123,6 +125,10 @@ export abstract class GameSession {
   protected emit(): void {
     this.listeners.forEach((l) => l());
   }
+  /** Sends an emote. Local games just show it; online games send it to everyone. */
+  emote(id: string): void {
+    this.stage?.showEmote(this.viewerId(), id);
+  }
   /** The player whose controls this screen shows. */
   abstract viewerId(): string;
   /** Whether the viewer can type and lock in right now. */
@@ -167,7 +173,7 @@ export abstract class GameSession {
     this.emit();
     if (this.stage) {
       this.stage.state = this.state;
-      await this.stage.playRound(round, roundPaths(board, round));
+      await this.stage.playRound(round, roundPaths(board, round, this.state.config));
     }
     this.busy = false;
     this.stage?.sync(this.state);
@@ -310,7 +316,7 @@ export class LocalSession extends GameSession {
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     this.botsThinking--;
     if (this.disposed || this.roundId !== round || this.state.over || this.busy) return;
-    this.drafts.set(id, { expr: move.expr, angle: move.angle, dir: move.dir, ...(move.ability ? { ability: move.ability } : {}) });
+    this.drafts.set(id, { expr: move.expr, angle: move.angle, dir: move.dir, ...(move.ability ? { ability: move.ability } : {}), ...(move.ineq ? { ineq: move.ineq } : {}) });
     setLocked(this.state, id, true);
     this.maybeFire();
   }
@@ -357,7 +363,7 @@ export class LocalSession extends GameSession {
     for (const p of actors(this.state)) {
       const d = this.drafts.get(p.id);
       // Anything valid that was typed fires, locked or not.
-      if (isValid(d, this.state.config.mode)) shots.push({ playerId: p.id, expr: d!.expr, angle: d!.angle, dir: d!.dir, ability: d!.ability });
+      if (isValid(d, this.state.config.mode)) shots.push({ playerId: p.id, expr: d!.expr, angle: d!.angle, dir: d!.dir, ability: d!.ability, ineq: d!.ineq });
     }
     const round = resolveRound(this.state, shots, this.terrain);
     await this.animate(round, board);
@@ -441,7 +447,7 @@ export class SoloSession extends GameSession {
     const err = isNoShot(d.ability) ? null : validate(d.expr, this.state.config.mode);
     if (err) throw new RuleError(err.message);
     const board = { circles: this.state.circles, holes: this.state.holes.slice() };
-    const round = resolveRound(this.state, [{ playerId: ME, expr: d.expr, angle: d.angle, dir: d.dir, ability: d.ability }], this.terrain);
+    const round = resolveRound(this.state, [{ playerId: ME, expr: d.expr, angle: d.angle, dir: d.dir, ability: d.ability, ineq: d.ineq }], this.terrain);
     const shot = round.shots[0];
     this.shots.push({ expr: d.expr, ...(this.state.config.mode === 'ode2' && shot ? { angle: shot.angle } : {}) });
     void this.animate(round, board).then(() => {
@@ -828,6 +834,10 @@ export class NetSession extends GameSession {
       case 'chat':
         this.chat = [...this.chat, msg.line].slice(-60);
         break;
+      case 'emote':
+        // Other people's emotes can be hidden in Settings.
+        if (msg.seat === this.you || !profile.hideEmotes) this.stage?.showEmote(msg.seat, msg.id);
+        break;
       case 'error':
         this.showError(msg.message);
         break;
@@ -863,12 +873,12 @@ export class NetSession extends GameSession {
   }
   override setDraft(d: Draft): void {
     clearTimeout(this.draftTimer);
-    this.draftTimer = window.setTimeout(() => this.send({ t: 'draft', expr: d.expr, angle: d.angle, dir: d.dir, ability: d.ability }), 300);
+    this.draftTimer = window.setTimeout(() => this.send({ t: 'draft', expr: d.expr, angle: d.angle, dir: d.dir, ability: d.ability, ineq: d.ineq }), 300);
   }
   lock(d: Draft): void {
     clearTimeout(this.draftTimer);
     if (!d.expr.trim() && !isNoShot(d.ability)) throw new RuleError('Type a function first');
-    this.send({ t: 'lock', expr: d.expr, angle: d.angle, dir: d.dir, ability: d.ability });
+    this.send({ t: 'lock', expr: d.expr, angle: d.angle, dir: d.dir, ability: d.ability, ineq: d.ineq });
   }
   unlock(): void {
     this.send({ t: 'unlock' });
@@ -878,6 +888,10 @@ export class NetSession extends GameSession {
   }
   override sendChat(text: string): void {
     this.send({ t: 'chat', text });
+  }
+  override emote(id: string): void {
+    // The server sends it back to everyone, this player included.
+    this.send({ t: 'emote', id });
   }
   override attach(stage: Stage): void {
     this.stage = stage;

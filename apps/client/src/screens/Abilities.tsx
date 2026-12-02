@@ -53,6 +53,13 @@ function demoBoard(id: AbilityId): { make: () => MatchState; shots: RoundShot[] 
       shots: [{ playerId: ME, expr: '0', ability: id }],
     };
   }
+  if (id === 'ineq') {
+    // y > 0: two seconds after the line lands, everything above it fills in, down to the rock.
+    return {
+      make: () => createSolo({ ...base, shooter: { x: 90, y: 300 }, enemies: [{ x: 380, y: 170 }, { x: 600, y: 140 }], circles: [{ x: 600, y: 230, r: 34 }] }),
+      shots: [{ playerId: ME, expr: '0', ability: id, ineq: '>' }],
+    };
+  }
   if (id === 'shield') {
     // The target fires straight at you; the bubble takes the hit and pops.
     const def: SoloDef = { ...base, kind: 'ffa', shooter: { x: 160, y: 300 }, enemies: [{ x: 620, y: 300 }], circles: [{ x: 400, y: 110, r: 40 }] };
@@ -102,7 +109,7 @@ function AbilityDemo({ id }: { id: AbilityId }) {
         const board = { circles: state.circles, holes: state.holes.slice() };
         const round = resolveRound(state, shots);
         stage.state = state;
-        await stage.playRound(round, roundPaths(board, round));
+        await stage.playRound(round, roundPaths(board, round, state.config));
         if (document.hidden) await new Promise((r) => setTimeout(r, 2000));
         await new Promise((r) => setTimeout(r, 700));
       }

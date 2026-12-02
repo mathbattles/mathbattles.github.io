@@ -187,7 +187,7 @@ function showCurve(stage: Stage | null, state: MatchState, expr: string, angle: 
   stage.previewPath = null;
   if (!expr.trim() || validate(expr, state.config.mode)) return '';
   const me = state.soldiers[0]!;
-  const path = simulateShot({ mode: state.config.mode, expr, angle, dir, from: { x: me.x, y: me.y }, terrain: new Terrain(state.circles, state.holes), targets: [] });
+  const path = simulateShot({ mode: state.config.mode, expr, angle, dir, from: { x: me.x, y: me.y }, terrain: new Terrain(state.circles, state.holes), targets: [], asymptotes: state.config.asymptotes !== false });
   stage.previewPath = { xs: path.xs, ys: path.ys, steps: Math.max(2, Math.ceil(path.steps * fraction)) };
   return REASON_TEXT[path.reason];
 }
@@ -202,7 +202,7 @@ async function fireOn(stage: Stage | null, state: MatchState, terrain: Terrain, 
   sound('fire', profile.muted);
   if (stage) {
     stage.state = state;
-    const path = simulateShot({ mode: record.mode, expr, angle: record.angle, dir: record.dir, mirrored: record.mirrored, from: record.from, terrain: new Terrain(state.circles, holes), targets: [] });
+    const path = simulateShot({ mode: record.mode, expr, angle: record.angle, dir: record.dir, mirrored: record.mirrored, from: record.from, terrain: new Terrain(state.circles, holes), targets: [], asymptotes: state.config.asymptotes !== false });
     await stage.playRound(round, [{ xs: path.xs, ys: path.ys, steps: Math.min(path.steps, record.steps) }]);
   }
   return record;
@@ -365,7 +365,7 @@ function ChallengeBlock({ block, onDone, done }: { block: Challenge; onDone: (id
     const before = JSON.parse(JSON.stringify(state.current)) as MatchState;
     try {
       const me = state.current.soldiers[0]!;
-      const path = simulateShot({ mode: block.mode, expr, angle, dir, from: { x: me.x, y: me.y }, terrain: terrain.current, targets: [] });
+      const path = simulateShot({ mode: block.mode, expr, angle, dir, from: { x: me.x, y: me.y }, terrain: terrain.current, targets: [], asymptotes: true });
       const record = await fireOn(handle.current.stage, state.current, terrain.current, expr, angle, block.ffa ? dir : 1);
       const cleared = soloCleared(state.current);
       const friend = soloHitFriend(state.current);

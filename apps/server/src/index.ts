@@ -3,6 +3,8 @@ import {
   ParseError,
   RuleError,
   START_RATING,
+  SHOT_MODES,
+  type ShotMode,
   MAX_STORED_REPLAY,
   eloDelta,
   eloK,
@@ -143,7 +145,7 @@ function historyStatements(env: Env, uid: string, record: MatchRecord, source: '
 function cleanDeviceRecord(b: Partial<MatchRecord> | null): MatchRecord | null {
   if (!b || typeof b.id !== 'string' || !/^[\w-]{1,64}$/.test(b.id)) return null;
   if (b.kind !== 'bots' && b.kind !== 'online' && b.kind !== 'shared') return null;
-  if (b.mode !== 'fn' && b.mode !== 'ode1' && b.mode !== 'ode2') return null;
+  if (!SHOT_MODES.includes(b.mode as ShotMode)) return null;
   if (b.result !== 'win' && b.result !== 'loss' && b.result !== 'draw' && b.result !== 'none') return null;
   if (!Array.isArray(b.opponents) || b.opponents.length > 12) return null;
   if (b.replay !== undefined && (typeof b.replay !== 'string' || b.replay.length > MAX_STORED_REPLAY || !/^[\w-]*$/.test(b.replay))) return null;
@@ -153,7 +155,7 @@ function cleanDeviceRecord(b: Partial<MatchRecord> | null): MatchRecord | null {
     // A device's clock can be wrong, but not in the future.
     at: Math.min(Date.now(), count(b.at) || Date.now()),
     kind: b.kind,
-    mode: b.mode,
+    mode: b.mode as ShotMode,
     result: b.result,
     opponents: b.opponents.map((o) => cleanName(o)),
     kills: count(b.kills),
@@ -697,7 +699,7 @@ export class RoomObject implements DurableObject {
           }
           return;
         }
-        if (msg.t === 'chat' && this.muted.has(connId)) {
+        if ((msg.t === 'chat' || msg.t === 'emote') && this.muted.has(connId)) {
           this.sendTo(connId, { t: 'error', message: 'Your chat is muted.' });
           return;
         }

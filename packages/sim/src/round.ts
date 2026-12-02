@@ -17,6 +17,9 @@ import {
   HOP_OUT_STEPS,
   HOP_SIDE_PX,
   MAX_ENERGY,
+  INEQ_COL,
+  INEQ_FLASH_STEPS,
+  INEQ_SHOW_STEPS,
   FILL_R,
   HARMLESS_ABILITIES,
   NEAR_MISS_ENERGY,
@@ -64,6 +67,8 @@ export interface RoundShot {
   angle?: number;
   dir?: Dir;
   ability?: AbilityId;
+  /** Inequality: shade above (>) or below (<) the line. */
+  ineq?: '>' | '<';
 }
 
 interface Flight {
@@ -89,6 +94,9 @@ interface Flight {
   lineGrace: number;
   /** A pierce spent on a line means the rock it planned to pass through now stops it here. */
   rockStop: number | null;
+  /** Inequality: which side to shade, and the shade once it has settled. */
+  ineq?: '>' | '<';
+  shade: { step: number; cols: [number, number, number][] } | null;
 }
 
 interface Rider {
@@ -206,12 +214,14 @@ export function resolveRound(state: MatchState, inputs: RoundShot[], terrain: Te
     seen.add(player.id);
     const shooter = state.soldiers[player.soldierId];
     if (!shooter?.alive) continue;
-    const dir: Dir = state.config.kind === 'ffa' && input.dir === -1 ? -1 : 1;
+    // Either direction, in every kind of match.
+    const dir: Dir = input.dir === -1 ? -1 : 1;
     const mirrored = isMirrored(state, player.id);
     // An ability needs to be owned and paid for. Otherwise the shot fires plainly.
     const def = abilityDef(input.ability);
     const cost = def ? abilityCost(def.id, state.config.energyCosts) : 0;
-    const ability = def && (player.abilities ?? []).includes(def.id) && (free || player.energy >= cost) ? def.id : undefined;
+    const usable = def && (def.id !== 'ineq' || state.config.mode === 'fn');
+    const ability = def && usable && (player.abilities ?? []).includes(def.id) && (free || player.energy >= cost) ? def.id : undefined;
     // Shield uses the turn: no line, just a bubble that stops the first hit this round.
     if (ability && NO_SHOT_ABILITIES.includes(ability)) {
       if (!free) player.energy = clampEnergy(player.energy - cost);
@@ -231,6 +241,7 @@ export function resolveRound(state: MatchState, inputs: RoundShot[], terrain: Te
         targets: [],
         ricochet: ability === 'ricochet',
         pierce: ability === 'pierce',
+        asymptotes: state.config.asymptotes !== false,
       });
     } catch (e) {
       // A broken function is no shot at all.
@@ -245,6 +256,8 @@ export function resolveRound(state: MatchState, inputs: RoundShot[], terrain: Te
       hitIdx: written ? result.steps : Math.max(0, result.steps - 1),
       cut: null, cutReason: null, hits: [], blasted: false,
       pierceUsed: !!result.pierced, piercedAt: null, lineGrace: 0, rockStop: null,
+      ...(ability === 'ineq' ? { ineq: input.ineq === '<' ? '<' as const : '>' as const } : {}),
+      shade: null,
     });
   }
 
@@ -297,6 +310,57 @@ export function resolveRound(state: MatchState, inputs: RoundShot[], terrain: Te
   const tip = (f: Flight, t: number) => {
     const i = Math.min(t, f.hitIdx);
     return { x: f.result.xs[i]!, y: f.result.ys[i]! };
+  };
+
+  /** The shaded columns for an Inequality line, as drawn at step t. */
+  const shadeOf = (f: Flight, t: number): { step: number; cols: [number, number, number][] } => {
+    const up = f.ineq === '>';
+    // The line's height in each column: its top for >, its bottom for <.
+    const lineY = new Map<number, number>();
+    const stop = Math.min(endStep(f), f.last);
+    for (let i = 0; i <= stop; i++) {
+      const x = f.result.xs[i]!;
+      const y = f.result.ys[i]!;
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x >= PLANE_W || y < 0 || y >= PLANE_H) continue;
+      const cx = Math.floor(x / INEQ_COL);
+      const was = lineY.get(cx);
+      if (was === undefined || (up ? y < was : y > was)) lineY.set(cx, y);
+    }
+    // Other players' lines already drawn stop the shade.
+    const blockers = new Map<number, number[]>();
+    for (const g of flights) {
+      if (g === f || g.ability === 'hop') continue;
+      const gs = Math.min(t, endStep(g), g.last);
+      for (let i = 0; i <= gs; i++) {
+        const x = g.result.xs[i]!;
+        const y = g.result.ys[i]!;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const cx = Math.floor(x / INEQ_COL);
+        let list = blockers.get(cx);
+        if (!list) blockers.set(cx, (list = []));
+        list.push(y);
+      }
+    }
+    const cols: [number, number, number][] = [];
+    for (const [cx, y0] of [...lineY.entries()].sort((a, b) => a[0] - b[0])) {
+      const colX = Math.min(PLANE_W - 1, cx * INEQ_COL + 1);
+      let end = up ? 0 : PLANE_H - 1;
+      // The nearest other line in the shading direction.
+      for (const by of blockers.get(cx) ?? []) {
+        if (up && by < y0 && by > end) end = by;
+        if (!up && by > y0 && by < end) end = by;
+      }
+      // The first rock on the way.
+      const step = up ? -1 : 1;
+      for (let yy = Math.round(y0) + step; up ? yy > end : yy < end; yy += step) {
+        if (terrain.solidAt(colX, yy)) {
+          end = yy - step;
+          break;
+        }
+      }
+      cols.push(up ? [cx, Math.round(end), Math.round(y0)] : [cx, Math.round(y0), Math.round(end)]);
+    }
+    return { step: t, cols };
   };
 
   let lastActive = 0;
@@ -508,7 +572,7 @@ export function resolveRound(state: MatchState, inputs: RoundShot[], terrain: Te
       if (!killers.has(id)) killers.set(id, new Set());
       for (const w of who) killers.get(id)!.add(w);
       // The most dramatic way wins the label.
-      const order: KillKind[] = ['shot', 'heavy', 'beam', 'hop'];
+      const order: KillKind[] = ['shot', 'heavy', 'beam', 'hop', 'shade'];
       const prev = kindOf.get(id);
       if (!prev || order.indexOf(kind) > order.indexOf(prev)) kindOf.set(id, kind);
     };
@@ -559,6 +623,22 @@ export function resolveRound(state: MatchState, inputs: RoundShot[], terrain: Te
         if (!s.alive || s.id === f.shooter.id || airborne(s.id, t)) continue;
         const q = posOf(s);
         if (Math.hypot(q.x - at.x, q.y - at.y) < reach) mark(s.id, [f.player.id], 'heavy');
+      }
+    }
+
+    // Inequality: two seconds after the line lands, the area above or below it is shaded, down
+    // to the first rock or line already drawn. Enemies inside it are knocked out.
+    for (const f of flights) {
+      if (!f.ineq || f.shade || t < endStep(f) + INEQ_FLASH_STEPS) continue;
+      f.shade = shadeOf(f, t);
+      const owner = f.player;
+      for (const s of state.soldiers) {
+        if (!s.alive || s.id === f.shooter.id || airborne(s.id, t)) continue;
+        const sp = playerById(state, s.playerId);
+        if (!sp || (state.config.kind === 'teams' && sp.team === owner.team)) continue;
+        const q = posOf(s);
+        const cx = Math.floor(q.x / INEQ_COL);
+        if (f.shade.cols.some(([x, top, bottom]) => x === cx && q.y >= top && q.y <= bottom)) mark(s.id, [owner.id], 'shade');
       }
     }
 
@@ -617,6 +697,7 @@ export function resolveRound(state: MatchState, inputs: RoundShot[], terrain: Te
     }
 
     if (flights.some((f) => f.ability === 'heavy' && !f.blasted)) active = true;
+    if (flights.some((f) => f.ineq && !f.shade)) active = true;
     if (active) lastActive = t;
     else break;
   }
@@ -680,6 +761,8 @@ export function resolveRound(state: MatchState, inputs: RoundShot[], terrain: Te
       ...(f.ability ? { ability: f.ability } : {}),
       ...(r.bounce && r.bounce.step <= steps ? { bounce: r.bounce } : {}),
       ...(f.piercedAt ? { pierced: f.piercedAt } : r.pierced && r.pierced.in.step <= steps ? { pierced: r.pierced.in } : {}),
+      ...(r.pads?.some((p) => p.step <= steps) ? { pads: r.pads.filter((p) => p.step <= steps) } : {}),
+      ...(f.ineq ? { ineq: f.ineq, ...(f.shade ? { shade: f.shade } : {}) } : {}),
     };
   });
   for (const b of beams) {
@@ -748,7 +831,8 @@ export function resolveRound(state: MatchState, inputs: RoundShot[], terrain: Te
   }
 
   let steps = lastActive;
-  for (const s of shots) steps = Math.max(steps, s.steps);
+  // An Inequality shade stays on screen for a moment after it settles.
+  for (const s of shots) steps = Math.max(steps, s.steps, s.shade ? s.shade.step + INEQ_SHOW_STEPS : 0);
   for (const b of beams) for (const e of b.ends) steps = Math.max(steps, e);
 
   const record: RoundRecord = {

@@ -705,7 +705,8 @@ test('shop items run from cheapest to most expensive, with earned items last', a
   // Season pass rewards are only earned, so the shop doesn't list them.
   await expect(page.getByText('Smite', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Knit beanie', { exact: true })).toHaveCount(0);
-  const sections = page.locator('.shop-items .sheet');
+  // Cosmetic sections only; the Emotes section has its own prices and no earned items.
+  const sections = page.locator('.shop-items .sheet:not(.shop-emotes)');
   await expect(sections).toHaveCount(5);
   for (let i = 0; i < 5; i++) {
     const prices = await sections.nth(i).locator('.item').evaluateAll((items) => items.map((el) => {
@@ -1281,7 +1282,7 @@ test('abilities: the shop, the in-match menu, the energy bar, and history cyclin
   const page = await newPlayer(browser, 'Hopper');
   await page.goto('/#/abilities');
   await expect(page.getByRole('heading', { name: 'Abilities' })).toBeVisible();
-  await expect(page.locator('.ability-card')).toHaveCount(7);
+  await expect(page.locator('.ability-card')).toHaveCount(8);
   await expect(page.locator('.ability-card').first()).toContainText('Free for everyone');
   await page.goto('/#/practice');
   await expect(page.locator('.energy')).toContainText('Unlimited');
@@ -1467,7 +1468,7 @@ test('Shield fires with no function, and the new abilities have demos', async ({
     localStorage.setItem('mathbattles.profile.v1', JSON.stringify({ name: 'Guard', analytics: 'no', ageBand: 'adult', abilitiesOwned: ['hop', 'shield', 'pierce', 'wall', 'fill'] }));
   });
   await page.goto('/#/abilities');
-  await expect(page.locator('.ability-demo')).toHaveCount(7);
+  await expect(page.locator('.ability-demo')).toHaveCount(8);
   await page.goto('/#/practice');
   await page.locator('#fn-input').fill('');
   await page.getByRole('button', { name: 'Ability', exact: true }).click();
@@ -1477,4 +1478,70 @@ test('Shield fires with no function, and the new abilities have demos', async ({
   await fire.click();
   await expect(page.getByText('Type a function first')).toHaveCount(0);
   await expect(page.locator('#fn-input')).toBeEnabled({ timeout: 30_000 });
+});
+
+test('team matches against bots offer firing toward -x', async ({ browser }) => {
+  const page = await newPlayer(browser, 'Lefty');
+  await page.goto('/#/local');
+  await page.getByRole('button', { name: 'Start match' }).click();
+  await expect(page.locator('#fn-input')).toBeEnabled({ timeout: 40_000 });
+  const minus = page.getByRole('button', { name: /toward −x/ });
+  await expect(minus).toBeVisible();
+  await minus.click();
+  await expect(minus).toHaveAttribute('aria-pressed', 'true');
+  await fire(page, 'x/8');
+  await expect(page.getByRole('button', { name: 'Unlock' }).or(page.locator('.history button.shot').first())).toBeVisible({ timeout: 20_000 });
+});
+
+test('Free Play switches to polar and parametric shots', async ({ browser }) => {
+  const page = await newPlayer(browser, 'Polar');
+  await page.goto('/#/practice');
+  await choose(page.getByRole('button', { name: 'Mode', exact: true }), 'Polar r(θ)');
+  await expect(page.locator('.shotbar label, .fn-label, label[for="fn-input"]').first()).toContainText('r =');
+  await page.locator('#fn-input').fill('theta*2');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Fire', exact: true }).click();
+  await expect(page.locator('#fn-input')).toBeEnabled({ timeout: 30_000 });
+  await choose(page.getByRole('button', { name: 'Mode', exact: true }), 'Parametric x(t), y(t)');
+  await page.locator('#fn-input').fill('t;t^2/10');
+  await page.getByRole('button', { name: 'Fire', exact: true }).click();
+  await expect(page.locator('#fn-input')).toBeEnabled({ timeout: 30_000 });
+  // A wrong variable for the mode is caught.
+  await page.locator('#fn-input').fill('x;t');
+  await expect(page.getByRole('alert')).toBeVisible();
+});
+
+test('Inequality switches between y > and y <, and fires', async ({ browser }) => {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => {
+    throw e;
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem('mathbattles.profile.v1', JSON.stringify({ name: 'Shader', analytics: 'no', ageBand: 'adult', abilitiesOwned: ['hop', 'ineq'] }));
+  });
+  await page.goto('/#/practice');
+  await page.locator('#fn-input').fill('0');
+  await page.getByRole('button', { name: 'Ability', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Choose an ability' }).getByRole('button', { name: /Inequality/ }).click();
+  const toggle = page.locator('.ineq-toggle');
+  await expect(toggle).toHaveText(/y\s*>/);
+  await toggle.click();
+  await expect(toggle).toHaveText(/y\s*</);
+  await page.getByRole('button', { name: 'Fire (Inequality)' }).click();
+  await expect(page.locator('#fn-input')).toBeEnabled({ timeout: 40_000 });
+});
+
+test('emotes: the wheel sends one, then waits a moment', async ({ browser }) => {
+  const page = await newPlayer(browser, 'Waver');
+  await page.goto('/#/practice');
+  await page.getByRole('button', { name: 'Emote', exact: true }).click();
+  const wheel = page.getByRole('dialog', { name: 'Choose an emote' });
+  await expect(wheel.getByRole('button')).toHaveCount(4);
+  await wheel.getByRole('button', { name: 'GG' }).click();
+  await expect(wheel).toHaveCount(0);
+  await page.getByRole('button', { name: 'Emote', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Choose an emote' }).getByRole('button', { name: 'Wave' })).toBeDisabled();
+  await page.goto('/#/shop');
+  await expect(page.locator('.shop-emotes .item')).toHaveCount(10);
 });

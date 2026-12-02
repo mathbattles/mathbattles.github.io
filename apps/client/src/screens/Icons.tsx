@@ -11,7 +11,8 @@ export type IconName =
   | 'star' | 'starEmpty' | 'spark' | 'energy' | 'ability' | 'hop' | 'ricochet' | 'heavy'
   | 'backspace' | 'shop' | 'flag' | 'lock' | 'unlock' | 'clock' | 'skull' | 'beam' | 'out' | 'replay' | 'share' | 'download' | 'heart'
   | 'rotateLeft' | 'rotateRight' | 'code' | 'search' | 'badge'
-  | 'pierce' | 'wall' | 'fill' | 'shield' | 'eye' | 'ban' | 'mute' | 'gear' | 'users' | 'door' | 'megaphone';
+  | 'pierce' | 'wall' | 'fill' | 'shield' | 'eye' | 'ban' | 'mute' | 'gear' | 'users' | 'door' | 'megaphone'
+  | 'ineq' | 'stone' | 'pad' | 'emote' | 'polar' | 'param';
 
 const PATHS: Record<IconName, JSX.Element> = {
   first: <><path d="M5.2 4.8v14.4" /><path d="M18.6 5.4 8.4 12.1l10.4 6.6z" fill="currentColor" /></>,
@@ -66,6 +67,12 @@ const PATHS: Record<IconName, JSX.Element> = {
   gear: <><circle cx="12" cy="12" r="3.2" /><path d="M12 3.6v2.6M12 17.8v2.6M3.6 12h2.6M17.8 12h2.6M6.1 6.1l1.9 1.9M16 16l1.9 1.9M6.1 17.9 8 16M16 8l1.9-1.9" /></>,
   users: <><circle cx="9" cy="8.6" r="3" /><path d="M3.4 19c.4-3.4 2.6-5.4 5.6-5.4s5.2 2 5.6 5.4" /><circle cx="16.6" cy="9.4" r="2.4" /><path d="M15.6 13.8c2.6-.2 4.6 1.6 5 4.6" /></>,
   door: <><path d="M5.4 20V4.4h9.2V20" /><path d="M3.4 20h17" /><circle cx="12" cy="12.4" r="0.9" fill="currentColor" /><path d="M17.4 9.4l2.8 2.8-2.8 2.8M20 12.2h-5" /></>,
+  ineq: <><path d="M3.6 15.4c3-6.6 5.6-9 8.4-9s5.4 2.4 8.4 9" /><path d="M6 15.6v3.6M9.2 11.2v8M12.4 9.4v9.8M15.6 11v8.2M18.8 15.4v3.8" strokeDasharray="1.6 1.8" /></>,
+  stone: <><path d="M5.2 8.6 9 5h6.4l3.6 4.4-1.4 8.2L12 19.4l-6.2-2.2z" /><path d="M5.6 12h12.8" strokeWidth="2.6" /><circle cx="8.4" cy="12" r="0.9" fill="currentColor" /><circle cx="15.6" cy="12" r="0.9" fill="currentColor" /></>,
+  pad: <><rect x="4.4" y="11.4" width="15.2" height="6.4" rx="3.2" /><path d="M6.8 14.6l1.6-1.6 1.6 1.6 1.6-1.6 1.6 1.6 1.6-1.6 1.6 1.6" /><path d="M8.6 8.6 12 5.4l3.4 3.2" /></>,
+  emote: <><circle cx="12" cy="11.4" r="7.4" /><circle cx="9.4" cy="10" r="0.9" fill="currentColor" /><circle cx="14.6" cy="10" r="0.9" fill="currentColor" /><path d="M8.8 13.6c1.6 2 4.8 2 6.4 0" /></>,
+  polar: <><path d="M12 12c0-1.4 1.6-2 2.6-1.2 1.6 1.2.8 3.8-1.2 4.4-3 .9-5.4-1.6-4.8-4.6.8-3.8 5.4-5 8.4-2.8 3.4 2.6 3 8-.8 10.4" /><circle cx="12" cy="12" r="0.9" fill="currentColor" /></>,
+  param: <><path d="M4 17.6c2.2-.2 2.6-6.2 5.4-6.2 2.6 0 1.8 4.6 4.4 4.6s3.2-8.4 6.2-9.4" /><circle cx="4" cy="17.6" r="1.2" fill="currentColor" /><path d="M17.6 6.4l2.4.2-.6 2.4" /></>,
   megaphone: <><path d="M4 10.2v3.6l2.6.4 9.8 4.4V5.4L6.6 9.8z" /><path d="M7 14.4l1.4 4.4h2.4l-1-3.6" /><path d="M19 9.6c1 .7 1 4.1 0 4.8" /></>,
 };
 
