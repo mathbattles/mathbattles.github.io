@@ -425,50 +425,8 @@ export async function handleSocial(ctx: ApiContext): Promise<Response | null> {
     // Only the owner's account, and the server decides that, not the page.
     if (!(await isAdmin(db, uid))) return json({ error: 'Not allowed' }, 403);
     const owner = uid!;
+    // Being signed in to the owner's account is enough; there is no second code to enter.
     const now = Date.now();
-    const recent = (seconds: number) => ctx.authTime > 0 && now / 1000 - ctx.authTime < seconds;
-    if (!ctx.mfaKey) return json({ error: 'Two-step sign-in is not set up on the server yet.' }, 503);
-
-    if (parts[2] === 'mfa') {
-      const row = await db.prepare('SELECT secret_enc, active, last_step FROM admin_mfa WHERE uid = ?').bind(owner).first<{ secret_enc: string; active: number; last_step: number }>();
-      if (req.method === 'GET') return json({ active: row?.active === 1 });
-      if (parts[3] === 'setup' && req.method === 'POST') {
-        // Once set up, it can't be replaced from the web, so a stolen password can't move it.
-        if (row?.active === 1) return json({ error: 'Two-step sign-in is already set up.' }, 409);
-        if (!recent(15 * 60)) return json({ error: 'Sign out and back in, then set this up within 15 minutes.', reauth: true }, 401);
-        if (await overLimit(db, `mfa-setup:${owner}`, 5, 3_600_000)) return tooMany();
-        const secret = newSecret();
-        await db.prepare('INSERT INTO admin_mfa (uid, secret_enc, active, last_step, created_at) VALUES (?, ?, 0, 0, ?) ON CONFLICT (uid) DO UPDATE SET secret_enc = excluded.secret_enc, last_step = 0, created_at = excluded.created_at')
-          .bind(owner, await encryptSecret(secret, ctx.mfaKey), now).run();
-        const label = encodeURIComponent(`MathBattles.io:${ADMIN_USERNAME}`);
-        return json({ secret, uri: `otpauth://totp/${label}?secret=${secret}&issuer=MathBattles.io&algorithm=SHA1&digits=6&period=30` });
-      }
-      if (parts[3] === 'verify' && req.method === 'POST') {
-        if (!row) return json({ error: 'Set up two-step sign-in first.' }, 400);
-        if (await overLimit(db, `mfa-verify:${owner}`, 6, 10 * 60_000)) return tooMany();
-        // A sign-in more than 12 hours old has to be renewed first.
-        if (!recent(12 * 3600)) return json({ error: 'Sign out and back in, then enter a code.', reauth: true }, 401);
-        const b = await body<{ code?: string }>(req);
-        const code = String(b?.code ?? '').replace(/\s/g, '');
-        const step = await checkCode(await decryptSecret(row.secret_enc, ctx.mfaKey), code, now, row.last_step);
-        if (step === null) return json({ error: 'That code is wrong or already used. Wait for the next one.' }, 401);
-        const token = newSessionToken();
-        const expires = now + 30 * 60_000;
-        await db.batch([
-          db.prepare('UPDATE admin_mfa SET active = 1, last_step = ? WHERE uid = ?').bind(step, owner),
-          db.prepare('DELETE FROM admin_sessions WHERE uid = ? OR expires_at < ?').bind(owner, now),
-          db.prepare('INSERT INTO admin_sessions (token_hash, uid, expires_at) VALUES (?, ?, ?)').bind(await sha256Hex(token), owner, expires),
-        ]);
-        return json({ session: token, expires });
-      }
-      return json({ error: 'Not found' }, 404);
-    }
-
-    // Everything else needs a two-step session from the last 30 minutes, tied to this account.
-    const session = req.headers.get('x-admin-session') ?? '';
-    const valid = session.length >= 32 && !!(await db.prepare('SELECT 1 AS x FROM admin_sessions WHERE token_hash = ? AND uid = ? AND expires_at > ?')
-      .bind(await sha256Hex(session), owner, now).first());
-    if (!valid) return json({ error: 'Enter a code from your authenticator app.', mfa: true }, 401);
 
     // Player tools, bans and mutes, the live room list, and game settings.
     const tools = await handleAdminTools({ db, req, parts, json, closeRoom: ctx.closeRoom ?? (async () => false) });

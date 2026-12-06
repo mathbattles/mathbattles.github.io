@@ -3,7 +3,8 @@ import { START_ENERGY, MAX_ENERGY, cleanAbilities, type AbilityId } from './abil
 import { assignColors } from './colors';
 import { generateCircles, placeSoldiers, type RockShapes, type SpawnSlot } from './map';
 import { addCover, generateMap } from './mapgen';
-import { PLANE_W } from './constants';
+import { PLANE_W, SPAWN_CLEARANCE } from './constants';
+import { rockTouches } from './shapes';
 import { cleanMap, type MapDef } from './maps';
 import { Rng } from './rng';
 import { Terrain, type Circle } from './terrain';
@@ -35,7 +36,7 @@ export interface MatchConfig {
   /** Cover rocks between enemy spawns: every pair (ranked), most pairs, or none (older replays). */
   cover?: 'all' | 'most' | 'none';
   /** The map generator: 2 is the one with layouts, stone and bouncy pads. Missing means the first one. */
-  mapGen?: 2;
+  mapGen?: 2 | 3;
   /** Mirrored random maps: both halves the same. */
   mirror?: boolean;
 }
@@ -229,7 +230,7 @@ export function createMatch(config: MatchConfig, setups: PlayerSetup[]): MatchSt
   }
   let placed;
   try {
-    if (!map && config.mapGen === 2) placed = placeOnNewMap(rng, config, slots);
+    if (!map && (config.mapGen === 2 || config.mapGen === 3)) placed = placeOnNewMap(rng, config, slots);
     else placed = placeSoldiers(rng, map ? map.circles : generateCircles(rng, config.rockShapes ?? 'circles', config.seed), slots, fixed);
   } catch {
     throw new RuleError('Too many players for one map.');
@@ -303,7 +304,8 @@ function shuffled<T>(items: T[], rng: Rng): T[] {
  */
 function placeOnNewMap(rng: Rng, config: MatchConfig, slots: SpawnSlot[]): { circles: Circle[]; spots: { x: number; y: number }[] } {
   const mirror = !!config.mirror;
-  const rocks = generateMap(config.seed, { shapes: config.rockShapes ?? 'mixed', mirror });
+  const gen = config.mapGen === 3 ? 3 : 2;
+  const rocks = generateMap(config.seed, { shapes: config.rockShapes ?? 'mixed', mirror }, gen);
   const cover = config.cover ?? 'most';
   for (let attempt = 0; attempt < 12; attempt++) {
     let placed = placeSoldiers(rng, rocks, slots);
@@ -316,7 +318,10 @@ function placeOnNewMap(rng: Rng, config: MatchConfig, slots: SpawnSlot[]): { cir
         const s = placed.spots[li]!;
         spots[right[k]!] = { x: PLANE_W - s.x, y: s.y };
       });
-      placed = { circles: placed.circles, spots };
+      // On a roughly mirrored map the copied spot can land in a moved rock: keep the spots
+      // placeSoldiers chose for that side instead.
+      const blocked = gen === 3 && right.some((ri) => placed.circles.some((c) => rockTouches(c, spots[ri]!.x, spots[ri]!.y, SPAWN_CLEARANCE)));
+      if (!blocked) placed = { circles: placed.circles, spots };
     }
     if (cover === 'none') return placed;
     const pairs: [number, number][] = [];

@@ -51,7 +51,7 @@ export function pullProfile(token: string) {
   return call<{ profile: unknown; rating: number; username: string | null }>('/api/profile', undefined, token);
 }
 export function pushProfile(token: string, profile: unknown) {
-  return call('/api/profile', { method: 'PUT', body: JSON.stringify(profile) }, token);
+  return call<{ ok: boolean; gifts?: unknown }>('/api/profile', { method: 'PUT', body: JSON.stringify(profile) }, token);
 }
 export function reportChat(code: string, reported: string, text: string) {
   return call('/api/report', { method: 'POST', body: JSON.stringify({ code, reported, text }) });

@@ -231,7 +231,7 @@ function makeSession(c: { kind: MatchKind; mode: ShotMode; seats: SeatDraft[]; m
     ...(s.color ? { color: s.color } : {}),
   }));
   const seed = (Math.random() * 2 ** 31) >>> 0;
-  return new LocalSession({ kind: c.kind, mode: c.mode, seed, rockShapes: c.rocks ?? 'mixed', mapGen: 2, cover: 'most', ...(seed % 10 < 3 ? { mirror: true } : {}), ...(c.map ? { map: c.map } : {}) }, setups, { abilities: matchLoadout() });
+  return new LocalSession({ kind: c.kind, mode: c.mode, seed, rockShapes: c.rocks ?? 'mixed', mapGen: 3, cover: 'most', ...(seed % 10 < 3 ? { mirror: true } : {}), ...(c.map ? { map: c.map } : {}) }, setups, { abilities: matchLoadout() });
 }
 
 function LocalGame(props: { config: Parameters<typeof makeSession>[0]; onAgain: () => void }) {
@@ -289,8 +289,8 @@ export function randomPractice(mode: ShotMode, seed: number, map?: MapDef | null
     const placed = placeSoldiers(rng, map.circles, slots, fixed);
     return { mode, shooter: placed.spots[0]!, enemies: placed.spots.slice(1), circles: placed.circles, kind: 'ffa' };
   }
-  // Free Play uses the new maps, with their layouts, stone and bouncy pads.
-  const placed = placeSoldiers(rng, generateMap(seed, { shapes: 'mixed', mirror: false }), [{ side: 0 }, { side: 1 }, { side: 1 }]);
+  // Free Play uses the new maps, with their layouts and stone.
+  const placed = placeSoldiers(rng, generateMap(seed, { shapes: 'mixed', mirror: false }, 3), [{ side: 0 }, { side: 1 }, { side: 1 }]);
   return { mode, shooter: placed.spots[0]!, enemies: placed.spots.slice(1), circles: placed.circles, kind: 'ffa' };
 }
 

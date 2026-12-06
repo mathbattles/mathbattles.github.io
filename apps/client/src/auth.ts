@@ -2,7 +2,9 @@ import { MIN_PASSWORD, loginEmailFor, usernameProblem } from '@mathbattles/sim';
 import { useEffect, useState } from 'preact/hooks';
 import { claimUsername, deleteAccountData, pullProfile, pushProfile, resolveLogin, syncEmail, usernameAvailable } from './net/api';
 import { uploadPending } from './history';
-import { mergeCloud, profile, releaseOwner, resetToGuest, saveProfile, setSyncHook, type Profile } from './store';
+import { applyGifts, lastGifts, mergeCloud, profile, releaseOwner, resetToGuest, saveProfile, setSyncHook, type Profile } from './store';
+import { notify } from './screens/Notices';
+import { t } from './i18n';
 
 /** This config identifies the Firebase project and is meant to be public. */
 const firebaseConfig = {
@@ -135,6 +137,12 @@ function watchAuth(): Promise<void> {
 
 let pendingPush = 0;
 
+/** A save's answer carries the owner's gifts; any new ones are applied and mentioned. */
+function receiveGifts(r: { gifts?: unknown } | null): void {
+  const n = applyGifts(r?.gifts);
+  if (n) notify(t('gift.received', { count: n }), 'ok');
+}
+
 async function loadCloud(uid: string, token: string): Promise<boolean> {
   setSyncHook(null);
   const cloud = await pullProfile(token);
@@ -151,11 +159,12 @@ async function loadCloud(uid: string, token: string): Promise<boolean> {
   setSyncHook((p) => {
     clearTimeout(pendingPush);
     pendingPush = window.setTimeout(() => {
-      if (authState.token) void pushProfile(authState.token, p);
+      if (authState.token) void pushProfile(authState.token, p).then(receiveGifts);
     }, 2000);
   });
+  if (lastGifts) notify(t('gift.received', { count: lastGifts }), 'ok');
   // Combined progress may differ from both copies, so save the result.
-  void pushProfile(token, profile);
+  void pushProfile(token, profile).then(receiveGifts);
   void syncEmail(token);
   // Matches played as a guest come along, the same way guest progress does.
   void uploadPending(token);

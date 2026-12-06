@@ -104,16 +104,6 @@ function AgeCheck() {
   );
 }
 
-function UnderThirteen() {
-  return (
-    <div class="age-check">
-      <p><strong>{t('ui.accountsAreForPlayers13And')}</strong></p>
-      <p>{t('ui.youCanStillPlayEverythingAs')}</p>
-      <a class="btn primary" href="#/">{t('ui.keepPlaying')}</a>
-    </div>
-  );
-}
-
 export function SignIn() {
   useProfile();
   const auth = useAuth();
@@ -134,9 +124,9 @@ export function SignIn() {
           <button class={mode === 'new' ? 'on' : ''} aria-pressed={mode === 'new'} onClick={() => setMode('new')}>{t('ui.createAccount')}</button>
         </div>
         {mode === 'in' && <Credentials key="in" submitLabel="Sign in" newPassword={false} onSubmit={signInWithUsername} />}
+        {/* There is no age minimum: whatever year is chosen, anyone can make an account. */}
         {mode === 'new' && !profile.ageBand && <AgeCheck />}
-        {mode === 'new' && profile.ageBand === 'child' && <UnderThirteen />}
-        {mode === 'new' && profile.ageBand === 'adult' && <Credentials key="new" submitLabel="Create account" newPassword onSubmit={register} />}
+        {mode === 'new' && profile.ageBand && <Credentials key="new" submitLabel="Create account" newPassword onSubmit={register} />}
         {mode === 'forgot' && (
           <form class="stack" onSubmit={(e) => { e.preventDefault(); void resetPassword(email).then(setForgot); }}>
             <p>{t('ui.enterTheEmailYouAddedTo')}</p>
@@ -155,10 +145,8 @@ export function SignIn() {
       </div>
       <div class="sheet">
         <h3>{t('ui.orUseGoogle')}</h3>
-        {profile.ageBand === 'adult' ? (
+        {profile.ageBand ? (
           <button onClick={() => void signIn()}>{t('ui.signInWithGoogle')}</button>
-        ) : profile.ageBand === 'child' ? (
-          <p class="muted">{t('ui.googleSignInCanMakeA')}</p>
         ) : (
           <button onClick={() => setMode('new')}>{t('ui.signInWithGoogle')}</button>
         )}

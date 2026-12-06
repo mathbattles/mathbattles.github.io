@@ -4,13 +4,18 @@ import { pickShape, rockTouches, type RockShape } from './shapes';
 import { Terrain, type Circle } from './terrain';
 
 /**
- * The second map generator: layouts (classic, clusters, walls, caves), mirrored maps, cover
- * between enemy spawns, and two special materials: unbreakable stone and bouncy pads.
+ * The newer map generators. Generation 2: layouts (classic, clusters, walls, caves), mirrored
+ * maps, cover between enemy spawns, unbreakable stone and bouncy pads. Generation 3 drops caves
+ * and bouncy pads, and its mirrored maps are only roughly mirrored: every copied rock moves,
+ * grows or shrinks a little, and each half gets a few loose rocks of its own.
  * Everything comes from the seed, so replays rebuild the same map.
  */
 
 export type Layout = 'classic' | 'clusters' | 'walls' | 'caves';
 export const LAYOUTS: readonly Layout[] = ['classic', 'clusters', 'walls', 'caves'];
+/** The layouts generation 3 uses: no caves. */
+export const LAYOUTS_3: readonly Layout[] = ['classic', 'clusters', 'walls'];
+export type MapGen = 2 | 3;
 
 interface GenOptions {
   shapes: 'mixed' | 'circles';
@@ -21,16 +26,17 @@ const clampX = (x: number, mirror: boolean) => Math.max(10, Math.min((mirror ? P
 const clampY = (y: number) => Math.max(10, Math.min(PLANE_H - 10, y));
 
 /** Which layout a seed gets. */
-export function layoutFor(seed: number): Layout {
+export function layoutFor(seed: number, gen: MapGen = 3): Layout {
   const r = new Rng((Math.trunc(seed) ^ 0x6a09e667) >>> 0);
   const roll = r.next();
+  if (gen === 3) return roll < 0.4 ? 'classic' : roll < 0.68 ? 'clusters' : 'walls';
   return roll < 0.34 ? 'classic' : roll < 0.56 ? 'clusters' : roll < 0.8 ? 'walls' : 'caves';
 }
 
 /** Builds a random map for a seed. Mirrored maps are generated on the left half and copied. */
-export function generateMap(seed: number, opts: GenOptions): Circle[] {
+export function generateMap(seed: number, opts: GenOptions, gen: MapGen = 3): Circle[] {
   const rng = new Rng((Math.trunc(seed) ^ 0x3c6ef372) >>> 0);
-  const layout = layoutFor(seed);
+  const layout = layoutFor(seed, gen);
   const m = opts.mirror;
   let rocks: Circle[];
   switch (layout) {
@@ -46,6 +52,18 @@ export function generateMap(seed: number, opts: GenOptions): Circle[] {
     return shape === 'circle' ? c : { ...c, shape, rot: Math.round(rng.next() * 628) / 100 };
   });
   for (const c of rocks) if (c.r >= 18 && rng.next() < 0.12) c.mat = 'stone';
+  if (gen === 3) {
+    // No bouncy pads. Mirrored maps are only roughly mirrored, so the halves don't match exactly.
+    if (!m) return stripShapes(rocks, opts);
+    const out = mirrorRocks(rocks, rng);
+    for (const half of [0, 1]) {
+      const extra = 1 + rng.int(2);
+      for (let i = 0; i < extra; i++) {
+        out.push({ x: Math.round(half * PLANE_W / 2 + 20 + rng.int(PLANE_W / 2 - 40)), y: clampY(rng.int(PLANE_H)), r: 14 + rng.int(11) });
+      }
+    }
+    return stripShapes(out, opts);
+  }
   const pads = 1 + (rng.next() < 0.5 ? 1 : 0);
   for (let i = 0; i < pads; i++) {
     const r = 19 + rng.int(6);
@@ -53,19 +71,37 @@ export function generateMap(seed: number, opts: GenOptions): Circle[] {
     rocks.push({ x: clampX(rng.int(m ? PLANE_W / 2 : PLANE_W), m), y: clampY(rng.int(PLANE_H)), r, shape, rot: Math.round(rng.next() * 314) / 100, mat: 'bouncy' });
   }
   // "Circles only" means every rock is round, walls and pads included.
-  if (opts.shapes !== 'mixed') rocks = rocks.map(({ shape: _shape, rot: _rot, ...c }) => c);
+  rocks = stripShapes(rocks, opts);
   return m ? mirrorRocks(rocks) : rocks;
 }
 
-/** Copies the left half onto the right, turning shapes the other way so both halves match. */
-export function mirrorRocks(left: Circle[]): Circle[] {
+/** "Circles only" means every rock is round, walls included. */
+function stripShapes(rocks: Circle[], opts: GenOptions): Circle[] {
+  return opts.shapes !== 'mixed' ? rocks.map(({ shape: _shape, rot: _rot, ...c }) => c) : rocks;
+}
+
+/**
+ * Copies the left half onto the right, turning shapes the other way so both halves match.
+ * With `jitter`, each copy is moved, resized and turned a little, so the halves are close but
+ * not identical. Small rocks move less, so walls made of them stay closed.
+ */
+export function mirrorRocks(left: Circle[], jitter?: Rng): Circle[] {
   const out: Circle[] = [];
   for (const c of left) {
     if (c.x >= PLANE_W / 2) continue;
     out.push(c);
     // A rock sitting right on the middle line would only overlap its own copy.
     if (PLANE_W / 2 - c.x < 3) continue;
-    out.push({ ...c, x: PLANE_W - c.x, ...(c.rot !== undefined ? { rot: Math.round(-c.rot * 100) / 100 } : {}) });
+    if (!jitter) {
+      out.push({ ...c, x: PLANE_W - c.x, ...(c.rot !== undefined ? { rot: Math.round(-c.rot * 100) / 100 } : {}) });
+      continue;
+    }
+    const move = Math.min(15, c.r * 0.35);
+    const x = Math.round(Math.max(PLANE_W / 2, Math.min(PLANE_W - 10, PLANE_W - c.x + (jitter.next() * 2 - 1) * move)));
+    const y = Math.round(clampY(c.y + (jitter.next() * 2 - 1) * move));
+    const r = Math.max(12, Math.round(c.r * (0.88 + jitter.next() * 0.24)));
+    const turn = (jitter.next() * 2 - 1) * 0.6;
+    out.push({ ...c, x, y, r, ...(c.rot !== undefined ? { rot: Math.round((-c.rot + turn) * 100) / 100 } : {}) });
   }
   return out;
 }

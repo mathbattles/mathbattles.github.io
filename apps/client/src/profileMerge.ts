@@ -17,6 +17,9 @@ export interface Mergeable {
   learnDone: string[];
   abilitiesOwned?: string[];
   emotesOwned?: string[];
+  customTitles?: string[];
+  giftsApplied?: string[];
+  gifts?: { id: string }[];
   seasonXp: number;
   seasonPaid: number[];
   stars: Record<string, number>;
@@ -27,7 +30,7 @@ export interface Mergeable {
 }
 
 const NUMBERS = ['xp', 'sparks', 'matches', 'wins', 'kills', 'bestCombo', 'dailiesDone', 'lastWinDay', 'questDay', 'questWeek', 'seasonXp'] as const;
-const LISTS = ['owned', 'achievements', 'questsPaid', 'learnDone', 'abilitiesOwned', 'emotesOwned'] as const;
+const LISTS = ['owned', 'achievements', 'questsPaid', 'learnDone', 'abilitiesOwned', 'emotesOwned', 'customTitles', 'giftsApplied'] as const;
 const NUMBER_LISTS = ['seasonPaid'] as const;
 const HIGHEST = ['stars', 'mastery', 'questProgress'] as const;
 
@@ -52,6 +55,10 @@ export function mergeProgress<T extends Mergeable>(a: T, b: Partial<T>): T {
     if (!mine || score.score < mine.score) daily[day] = score;
   }
   out.daily = daily;
+  // Gifts from the game's owner: every one either copy knows about.
+  const gifts = new Map<string, { id: string }>();
+  for (const g of [...(a.gifts ?? []), ...((b.gifts as { id: string }[] | undefined) ?? [])]) if (g && typeof g.id === 'string') gifts.set(g.id, g);
+  if (gifts.size) out.gifts = [...gifts.values()];
   out.updatedAt = Math.max(a.updatedAt, num(b.updatedAt));
   return out;
 }

@@ -1,4 +1,5 @@
-import { ABILITIES, type AbilityId } from '@mathbattles/sim';
+import { ABILITIES, ACHIEVEMENTS, COSMETICS, EMOTES, type AbilityId } from '@mathbattles/sim';
+import { Dropdown } from './Dropdown';
 import { useEffect, useState } from 'preact/hooks';
 import { adminCall } from '../net/api';
 import { Icon } from './Icons';
@@ -112,9 +113,66 @@ function Players({ report }: { report: Report }) {
             <label>Sparks (+/-) <input type="text" inputMode="numeric" value={sparks[p.uid] ?? '100'} onInput={(e) => setSparks({ ...sparks, [p.uid]: (e.target as HTMLInputElement).value })} /></label>
             <button class="small" onClick={() => void act(p.uid, { action: 'addSparks', sparks: Number(sparks[p.uid] ?? 100) }, `Sparks for ${p.name} changed.`)}>Apply</button>
           </div>
+          <GivePanel name={p.name} give={(grant, what) => act(p.uid, { action: 'grant', grant }, `Gave ${p.name} ${what}. It arrives the next time their game syncs.`)} />
         </div>
       ))}
     </>
+  );
+}
+
+/**
+ * Gives a player anything: an item or title, an achievement (with its reward), an ability, an emote,
+ * a custom title of your own words, or Sparks and XP. Each row gives one thing.
+ */
+function GivePanel({ name, give }: { name: string; give: (grant: Record<string, unknown>, what: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [item, setItem] = useState<string | null>(null);
+  const [title, setTitle] = useState<string | null>(null);
+  const [ach, setAch] = useState<string | null>(null);
+  const [ability, setAbility] = useState<string | null>(null);
+  const [emote, setEmote] = useState<string | null>(null);
+  const [custom, setCustom] = useState('');
+  const [sparks, setSparks] = useState('0');
+  const [xp, setXp] = useState('0');
+  const [seasonXp, setSeasonXp] = useState('0');
+  const n = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
+  const kindName: Record<string, string> = { hat: 'Hat', trail: 'Trail', title: 'Title', blast: 'Kill effect', obstacle: 'Obstacle' };
+  if (!open) return <button class="small give-open" onClick={() => setOpen(true)}><Icon name="spark" /> Give {name} something</button>;
+  return (
+    <div class="give-panel">
+      <h4>Give {name}</h4>
+      <div class="admin-row">
+        <Dropdown label="Item" value={item} placeholder="Choose an item" onChange={setItem} options={COSMETICS.filter((c) => c.kind !== 'title').map((c) => ({ value: c.id, label: `${c.name} (${kindName[c.kind] ?? c.kind})` }))} />
+        <button class="small" disabled={!item} onClick={() => item && void give({ items: [item] }, COSMETICS.find((c) => c.id === item)?.name ?? item)}>Give</button>
+      </div>
+      <div class="admin-row">
+        <Dropdown label="Title" value={title} placeholder="Choose a title" onChange={setTitle} options={COSMETICS.filter((c) => c.kind === 'title').map((c) => ({ value: c.id, label: c.name }))} />
+        <button class="small" disabled={!title} onClick={() => title && void give({ items: [title] }, `the title ${COSMETICS.find((c) => c.id === title)?.name ?? title}`)}>Give</button>
+      </div>
+      <div class="admin-row">
+        <label>Custom title <input type="text" maxLength={32} placeholder="Any words, up to 32 letters" value={custom} onInput={(e) => setCustom((e.target as HTMLInputElement).value)} /></label>
+        <button class="small" disabled={!custom.trim()} onClick={() => void give({ customTitle: custom.trim() }, `the custom title "${custom.trim()}"`).then(() => setCustom(''))}>Give</button>
+      </div>
+      <div class="admin-row">
+        <Dropdown label="Achievement" value={ach} placeholder="Choose an achievement" onChange={setAch} options={ACHIEVEMENTS.map((a) => ({ value: a.id, label: a.name }))} />
+        <button class="small" disabled={!ach} onClick={() => ach && void give({ achievements: [ach] }, `the achievement ${ACHIEVEMENTS.find((a) => a.id === ach)?.name ?? ach}`)}>Give</button>
+      </div>
+      <div class="admin-row">
+        <Dropdown label="Ability" value={ability} placeholder="Choose an ability" onChange={setAbility} options={ABILITIES.map((a) => ({ value: a.id, label: a.name }))} />
+        <button class="small" disabled={!ability} onClick={() => ability && void give({ abilities: [ability] }, ABILITIES.find((a) => a.id === ability)?.name ?? ability)}>Give</button>
+      </div>
+      <div class="admin-row">
+        <Dropdown label="Emote" value={emote} placeholder="Choose an emote" onChange={setEmote} options={EMOTES.map((e) => ({ value: e.id, label: e.name }))} />
+        <button class="small" disabled={!emote} onClick={() => emote && void give({ emotes: [emote] }, `the ${EMOTES.find((e) => e.id === emote)?.name ?? emote} emote`)}>Give</button>
+      </div>
+      <div class="admin-row">
+        <label>Sparks <input type="text" inputMode="numeric" value={sparks} onInput={(e) => setSparks((e.target as HTMLInputElement).value)} /></label>
+        <label>XP <input type="text" inputMode="numeric" value={xp} onInput={(e) => setXp((e.target as HTMLInputElement).value)} /></label>
+        <label>Season XP <input type="text" inputMode="numeric" value={seasonXp} onInput={(e) => setSeasonXp((e.target as HTMLInputElement).value)} /></label>
+        <button class="small" disabled={!n(sparks) && !n(xp) && !n(seasonXp)} onClick={() => void give({ sparks: n(sparks), xp: n(xp), seasonXp: n(seasonXp) }, `${n(sparks)} Sparks, ${n(xp)} XP and ${n(seasonXp)} season XP`)}>Give</button>
+      </div>
+      <button class="small plain" onClick={() => setOpen(false)}>Close</button>
+    </div>
   );
 }
 

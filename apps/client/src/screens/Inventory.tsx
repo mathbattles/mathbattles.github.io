@@ -1,7 +1,8 @@
 import { ACHIEVEMENTS, COSMETICS, type Cosmetic, type CosmeticKind } from '@mathbattles/sim';
 import { useEffect, useState } from 'preact/hooks';
 import { cosmeticCounts } from '../net/api';
-import { equip, profile } from '../store';
+import { equip, equipCustomTitle, profile } from '../store';
+import { Icon } from './Icons';
 import { sound } from '../util';
 import { ItemThumb } from './Meta';
 import { TopBar, useProfile } from './Shared';
@@ -83,6 +84,22 @@ export function Inventory() {
               </div>
             );
           })}
+          {(profile.customTitles ?? []).length > 0 && (
+            <div class="sheet custom-titles">
+              <h3>{t('inv.customTitles')}</h3>
+              <p class="muted small-note">{t('inv.customTitlesNote')}</p>
+              <div class="row">
+                {profile.customTitles.map((text) => {
+                  const worn = profile.equipped.title === `custom:${text}`;
+                  return (
+                    <button class={`custom-title ${worn ? 'on' : ''}`} aria-pressed={worn} disabled={worn} data-sfx="none" onClick={() => { equipCustomTitle(text); sound('equip', profile.muted); }}>
+                      <Icon name="badge" /> {text}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
         <div class={`sheet card-detail ${item ? `rarity-${rarityOf(item)}` : ''}`} aria-live="polite">
           {item ? (

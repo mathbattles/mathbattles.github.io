@@ -417,7 +417,7 @@ export class RoomCore {
         kind: this.settings.kind, mode: this.settings.mode, seed, roundSeconds: this.roundSeconds(), rockShapes: this.settings.rockShapes ?? 'mixed',
         // New maps: ranked is always mirrored with every straight line between enemies blocked;
         // casual maps are mirrored sometimes, and most straight lines are blocked.
-        mapGen: 2, cover: this.ranked ? 'all' : 'most', ...(this.ranked || seed % 10 < 3 ? { mirror: true } : {}), ...(Object.keys(this.energyCosts).length ? { energyCosts: this.energyCosts } : {}), ...(this.settings.map ? { map: this.settings.map } : {}) },
+        mapGen: 3, cover: this.ranked ? 'all' : 'most', ...(this.ranked || seed % 10 < 3 ? { mirror: true } : {}), ...(Object.keys(this.energyCosts).length ? { energyCosts: this.energyCosts } : {}), ...(this.settings.map ? { map: this.settings.map } : {}) },
       setups,
     );
     // The exact list used here, so replay links can rebuild this same match.

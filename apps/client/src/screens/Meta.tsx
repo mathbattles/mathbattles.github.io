@@ -6,7 +6,7 @@ import { runDemo } from '../render/demo';
 import { drawHat } from '../render/doodles';
 import { drawObstacle, obstacleStyle } from '../render/obstacles';
 import { Stage, THEMES, drawBlast, strokeTrail, type ThemeId } from '../render/stage';
-import { UI_SCALE_MAX, UI_SCALE_MIN, buy, buyEmote, cosmeticValue, equip, ownedEmotes, profile, saveProfile, setUiScale } from '../store';
+import { UI_SCALE_MAX, UI_SCALE_MIN, buy, buyEmote, cosmeticValue, equip, ownedEmotes, titleText, profile, saveProfile, setUiScale } from '../store';
 import { EmoteThumb } from './Emotes';
 import { Dropdown } from './Dropdown';
 import { LANGS, browserLang, isLang, setLanguage, t, useLang } from '../i18n';
@@ -162,7 +162,7 @@ function ShopPreview({ item }: { item: Cosmetic }) {
     sound('close', profile.muted);
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   };
-  const title = item.kind === 'title' ? item.value : COSMETICS.find((c) => c.id === profile.equipped.title)?.value;
+  const title = item.kind === 'title' ? item.value : titleText();
   return (
     <div ref={boxRef} class={`sheet shop-preview ${full ? 'full' : ''}`} aria-label={`Preview of ${item.name}`} role={full ? 'dialog' : undefined} aria-modal={full ? true : undefined}>
       <div class="preview-head">
@@ -268,7 +268,7 @@ export function ProfileScreen() {
   useProfile();
   const auth = useAuth();
   const lv = levelFromXp(profile.xp);
-  const title = COSMETICS.find((c) => c.id === profile.equipped.title)?.value;
+  const title = titleText();
   const [name, setName] = useState(profile.name);
   // The name can change after sign-in finishes, and a stale box must not write it back.
   useEffect(() => setName(profile.name), [profile.name]);

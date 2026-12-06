@@ -154,9 +154,8 @@ function RoomInner({ code, ranked, watch }: { code: string; ranked?: boolean; wa
     setChatText('');
   };
 
-  const chatPanel = profile.ageBand === 'child' ? (
-    <div class="mini"><h3>{t('ui.chat')}</h3><p class="muted small-note" style={{ margin: 0 }}>{t('ui.chatIsOffForPlayersUnder')}</p></div>
-  ) : profile.chatOff || watch ? null : (
+  // Everyone can chat, whatever age they gave; players can still turn chat off in Settings.
+  const chatPanel = profile.chatOff || watch ? null : (
     <div class="mini chat-panel">
       <h3>{t('ui.chat')}</h3>
       <div class="chatlog" ref={chatRef} aria-live="polite">

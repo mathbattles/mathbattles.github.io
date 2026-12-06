@@ -73,6 +73,11 @@ export interface Profile {
   chatOff: boolean;
   /** Emotes bought in the shop (the free ones are always there). */
   emotesOwned: string[];
+  /** Custom titles given by the game's owner. Worn as equipped.title = "custom:<text>". */
+  customTitles: string[];
+  /** Gifts from the game's owner, and which of them this account has already received. */
+  gifts?: Gift[];
+  giftsApplied: string[];
   /** Hide other players' emotes. */
   hideEmotes: boolean;
   analytics: 'unset' | 'yes' | 'no';
@@ -152,6 +157,8 @@ function fresh(): Profile {
     mathKeys: 'auto',
     chatOff: false,
     emotesOwned: [],
+    customTitles: [],
+    giftsApplied: [],
     hideEmotes: false,
     analytics: 'unset',
     // Narrow screens start a little smaller, so more of the game fits.
@@ -221,7 +228,11 @@ export function mergeCloud(uid: string, cloud: Partial<Profile> | null): void {
   normalizeLook(profile);
   addSeasonXp(0);
   saveProfile();
+  // Gifts from the game's owner that arrived while this account was away.
+  if (cloud) lastGifts = applyGifts((cloud as { gifts?: unknown }).gifts);
 }
+/** How many gifts arrived on the last sync, for the screen to mention. */
+export let lastGifts = 0;
 
 /** After signing out, this device goes back to a clean guest. The account's progress is in the cloud. */
 export function resetToGuest(): void {
@@ -384,6 +395,68 @@ export function equip(id: string): void {
   if (!c || !profile.owned.includes(id)) return;
   profile.equipped[c.kind] = id;
   saveProfile();
+}
+
+/** A gift from the game's owner, waiting in the account's saved progress. */
+export interface Gift {
+  id: string;
+  at: number;
+  items?: string[];
+  achievements?: string[];
+  abilities?: string[];
+  emotes?: string[];
+  title?: string;
+  sparks?: number;
+  xp?: number;
+  seasonXp?: number;
+}
+
+/**
+ * Applies any gifts not received yet, once each. Returns how many were new, so the screen can say so.
+ * Gifts stay in the list (the server keeps them too); giftsApplied records which were used.
+ */
+export function applyGifts(list: unknown): number {
+  if (!Array.isArray(list)) return 0;
+  const done = new Set(profile.giftsApplied ?? []);
+  const known = new Map((profile.gifts ?? []).map((g) => [g.id, g]));
+  let fresh = 0;
+  for (const raw of list as Gift[]) {
+    if (!raw || typeof raw.id !== 'string') continue;
+    known.set(raw.id, raw);
+    if (done.has(raw.id)) continue;
+    done.add(raw.id);
+    fresh++;
+    const add = (have: string[] | undefined, more: unknown) => [...new Set([...(have ?? []), ...(Array.isArray(more) ? more.map(String) : [])])];
+    const newAch = (raw.achievements ?? []).filter((a) => !profile.achievements.includes(a) && ACHIEVEMENTS.some((x) => x.id === a));
+    profile.owned = add(profile.owned, [...(raw.items ?? []).filter((id) => COSMETICS.some((c) => c.id === id)), ...COSMETICS.filter((c) => c.earn && newAch.includes(c.earn)).map((c) => c.id)]);
+    profile.achievements = add(profile.achievements, newAch);
+    profile.sparks += ACHIEVEMENTS.filter((a) => newAch.includes(a.id)).reduce((n, a) => n + a.reward, 0);
+    profile.abilitiesOwned = cleanAbilities(add(profile.abilitiesOwned, raw.abilities));
+    profile.emotesOwned = add(profile.emotesOwned, (raw.emotes ?? []).filter((e) => EMOTES.some((x) => x.id === e)));
+    if (typeof raw.title === 'string' && raw.title) profile.customTitles = add(profile.customTitles, [raw.title.slice(0, 32)]);
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0);
+    profile.sparks += n(raw.sparks);
+    profile.xp += n(raw.xp);
+    if (n(raw.seasonXp)) addSeasonXp(n(raw.seasonXp));
+  }
+  profile.gifts = [...known.values()].slice(-100);
+  profile.giftsApplied = [...done];
+  if (fresh) saveProfile();
+  return fresh;
+}
+
+/** Wears a custom title the owner gave this player. */
+export function equipCustomTitle(text: string): void {
+  if (!(profile.customTitles ?? []).includes(text)) return;
+  profile.equipped.title = `custom:${text}`;
+  saveProfile();
+}
+
+/** The title being worn, as text: a shop or earned title, or a custom one. */
+export function titleText(): string | undefined {
+  const id = profile.equipped.title ?? '';
+  if (id.startsWith('custom:')) return (profile.customTitles ?? []).includes(id.slice(7)) ? id.slice(7) : undefined;
+  return COSMETICS.find((c) => c.id === id)?.value;
 }
 
 export function grantAchievement(id: string): boolean {

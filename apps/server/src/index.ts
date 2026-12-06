@@ -246,6 +246,18 @@ async function handleApi(req: Request, env: Env, parts: string[], json: (data: u
         delete body.guestToken;
         delete body.ownerUid;
         const name = await publicName(env, uid, body.name);
+        // Gifts from the game's owner are kept whatever the device sends, and sent back so it applies them.
+        const stored = await env.DB.prepare('SELECT profile FROM players WHERE uid = ?').bind(uid).first<{ profile: string | null }>();
+        let kept: { id?: unknown }[] = [];
+        try {
+          const old = stored?.profile ? (JSON.parse(stored.profile) as { gifts?: unknown }).gifts : [];
+          kept = Array.isArray(old) ? (old as { id?: unknown }[]) : [];
+        } catch {
+          kept = [];
+        }
+        const sent = Array.isArray(body.gifts) ? (body.gifts as { id?: unknown }[]) : [];
+        const gifts = [...kept, ...sent.filter((g) => !kept.some((k) => k.id === g?.id))].slice(-100);
+        body.gifts = gifts;
         // An older copy from another device must not replace a newer one.
         await env.DB.prepare(
           `INSERT INTO players (uid, name, profile, rating, updated_at) VALUES (?, ?, ?, ?, ?)
@@ -253,7 +265,7 @@ async function handleApi(req: Request, env: Env, parts: string[], json: (data: u
            WHERE players.profile IS NULL
               OR json_extract(excluded.profile, '$.updatedAt') >= COALESCE(json_extract(players.profile, '$.updatedAt'), 0)`,
         ).bind(uid, name, JSON.stringify(body), START_RATING, Date.now()).run();
-        return json({ ok: true });
+        return json({ ok: true, gifts });
       }
       const row = await env.DB.prepare('SELECT rating, profile FROM players WHERE uid = ?').bind(uid).first<{ rating: number; profile: string | null }>();
       const user = await env.DB.prepare('SELECT display FROM usernames WHERE uid = ?').bind(uid).first<{ display: string }>();

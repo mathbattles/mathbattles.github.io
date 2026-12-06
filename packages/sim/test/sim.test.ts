@@ -3,6 +3,7 @@ import {
   ParseError,
   PLANE_H,
   PLANE_W,
+  SOLDIER_R,
   Rng,
   Terrain,
   chooseMove,
@@ -1146,16 +1147,37 @@ describe('Inequality', () => {
 });
 
 describe('new maps', () => {
-  it('each seed always makes the same map, and mirrored maps match on both sides', () => {
+  it('each seed always makes the same map, and generation 2 mirrored maps match on both sides', () => {
     for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
-      expect(generateMap(seed, { shapes: 'mixed', mirror: false })).toEqual(generateMap(seed, { shapes: 'mixed', mirror: false }));
-      const m = generateMap(seed, { shapes: 'mixed', mirror: true });
+      expect(generateMap(seed, { shapes: 'mixed', mirror: false }, 2)).toEqual(generateMap(seed, { shapes: 'mixed', mirror: false }, 2));
+      const m = generateMap(seed, { shapes: 'mixed', mirror: true }, 2);
       for (const c of m) expect(m.some((o) => Math.abs(o.x - (PLANE_W - c.x)) < 0.01 && o.y === c.y && o.r === c.r)).toBe(true);
     }
   });
-  it('every layout appears', () => {
-    const seen = new Set(Array.from({ length: 80 }, (_, i) => layoutFor(i)));
+  it('every generation 2 layout appears', () => {
+    const seen = new Set(Array.from({ length: 80 }, (_, i) => layoutFor(i, 2)));
     expect([...seen].sort()).toEqual(['caves', 'classic', 'clusters', 'walls']);
+  });
+  it('generation 3 has no caves and no bouncy pads', () => {
+    const seen = new Set(Array.from({ length: 80 }, (_, i) => layoutFor(i, 3)));
+    expect([...seen].sort()).toEqual(['classic', 'clusters', 'walls']);
+    for (let seed = 1; seed <= 30; seed++) {
+      for (const mirror of [false, true]) expect(generateMap(seed, { shapes: 'mixed', mirror }, 3).some((c) => c.mat === 'bouncy')).toBe(false);
+    }
+  });
+  it('generation 3 mirrored maps are close to mirrored, not exact', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const m = generateMap(seed, { shapes: 'mixed', mirror: true }, 3);
+      expect(m).toEqual(generateMap(seed, { shapes: 'mixed', mirror: true }, 3));
+      const exact = m.every((c) => m.some((o) => Math.abs(o.x - (PLANE_W - c.x)) < 0.01 && o.y === c.y && o.r === c.r));
+      expect(exact).toBe(false);
+    }
+  });
+  it('generation 3 matches start with nobody inside a rock', () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      const m = createMatch(cfg({ seed, mapGen: 3, cover: 'all', mirror: true, rockShapes: 'mixed' }), duel);
+      for (const s of m.soldiers) expect(m.circles.some((c) => rockTouches(c, s.x, s.y, SOLDIER_R))).toBe(false);
+    }
   });
   it('ranked blocks every straight line between enemies, with mirrored spawns', () => {
     for (let seed = 1; seed <= 40; seed++) {
@@ -1225,6 +1247,14 @@ describe('replay version 7', () => {
     expect(old.v).toBe(6);
     expect(old.config.asymptotes).toBe(false);
     expect(old.config.mapGen).toBeUndefined();
+  });
+  it('keeps the third map generator', () => {
+    const m = createMatch(cfg({ seed: 12, mapGen: 3, cover: 'all', mirror: true, rockShapes: 'mixed' }), duel);
+    const back = decodeReplay(encodeReplay(makeReplay(m, duel)))!;
+    expect(back.config.mapGen).toBe(3);
+    expect(back.config.mirror).toBe(true);
+    expect(back.config.cover).toBe('all');
+    expect(replayStart(back).circles).toEqual(m.circles);
   });
   it('polar and parametric modes round-trip', () => {
     for (const mode of ['polar', 'param'] as const) {

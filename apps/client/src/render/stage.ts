@@ -586,6 +586,8 @@ const CALM_FRAME_MS = 32;
 export class Stage {
   private ctx: CanvasRenderingContext2D;
   private terrainLayer: HTMLCanvasElement;
+  /** Plain rock with its holes, drawn over the stone so stone inside rock stays hidden until uncovered. */
+  private rockLayer: HTMLCanvasElement;
   /** The grid, axes and obstacles, drawn once and copied each frame. */
   private baseLayer: HTMLCanvasElement;
   private baseKey = '';
@@ -670,6 +672,7 @@ export class Stage {
   constructor(private canvas: HTMLCanvasElement, private maxScale = 2) {
     this.ctx = canvas.getContext('2d')!;
     this.terrainLayer = document.createElement('canvas');
+    this.rockLayer = document.createElement('canvas');
     this.baseLayer = document.createElement('canvas');
     this.resize();
   }
@@ -689,6 +692,8 @@ export class Stage {
     this.canvas.height = h;
     this.terrainLayer.width = w;
     this.terrainLayer.height = h;
+    this.rockLayer.width = w;
+    this.rockLayer.height = h;
     this.baseLayer.width = bw;
     this.baseLayer.height = bh;
     this.terrainDirty = true;
@@ -983,12 +988,14 @@ export class Stage {
   }
 
   private drawTerrain(theme: Theme): void {
-    const c = this.terrainLayer.getContext('2d')!;
-    c.setTransform(this.terrainLayer.width / PLANE_W, 0, 0, this.terrainLayer.height / PLANE_H, 0, 0);
+    // Plain rock and its holes go on their own layer first. Stone is drawn underneath it, so a
+    // stone that formed inside rock stays hidden until a blast clears the rock around it.
+    const c = this.rockLayer.getContext('2d')!;
+    c.setTransform(this.rockLayer.width / PLANE_W, 0, 0, this.rockLayer.height / PLANE_H, 0, 0);
     c.clearRect(0, 0, PLANE_W, PLANE_H);
     c.globalCompositeOperation = 'source-over';
     // A mirrored view flips each shape too, which for these symmetric shapes means turning it the other way.
-    // Plain rock takes the board's design; stone and pads are drawn on top at the end, never carved.
+    // Plain rock takes the board's design; stone is never carved.
     this.circles.forEach((o, i) => {
       if (!o.mat) drawObstacle(c, this.rockStyle, this.px(o.x), o.y, o.r, i, o.shape, this.mirror ? -(o.rot ?? 0) : o.rot ?? 0);
     });
@@ -1031,19 +1038,26 @@ export class Stage {
       c.stroke();
     });
     c.globalCompositeOperation = 'source-over';
+    const t = this.terrainLayer.getContext('2d')!;
+    t.setTransform(this.terrainLayer.width / PLANE_W, 0, 0, this.terrainLayer.height / PLANE_H, 0, 0);
+    t.clearRect(0, 0, PLANE_W, PLANE_H);
+    t.globalCompositeOperation = 'source-over';
     const dark = this.themeId !== 'paper';
+    const turnOf = (o: Circle) => (this.mirror ? -(o.rot ?? 0) : o.rot ?? 0);
+    // Stone first, then the rock over it: stone shows only where no rock covers it.
+    this.circles.forEach((o) => {
+      if (o.mat === 'stone') drawStone(t, this.px(o.x), o.y, o.r, o.shape, turnOf(o), dark);
+    });
+    t.drawImage(this.rockLayer, 0, 0, PLANE_W, PLANE_H);
+    // Bouncy pads (older matches only) stay on top.
     const now = performance.now();
     let squashing = false;
     this.circles.forEach((o, i) => {
-      if (!o.mat) return;
-      const turn = this.mirror ? -(o.rot ?? 0) : o.rot ?? 0;
-      if (o.mat === 'stone') drawStone(c, this.px(o.x), o.y, o.r, o.shape, turn, dark);
-      else {
-        const since = now - (this.padSquash.get(i) ?? -1e9);
-        const squash = since < 320 ? Math.sin((since / 320) * Math.PI) * (1 - since / 320) : 0;
-        if (since < 320) squashing = true;
-        drawPad(c, this.px(o.x), o.y, o.r, o.shape, turn, squash, dark);
-      }
+      if (o.mat !== 'bouncy') return;
+      const since = now - (this.padSquash.get(i) ?? -1e9);
+      const squash = since < 320 ? Math.sin((since / 320) * Math.PI) * (1 - since / 320) : 0;
+      if (since < 320) squashing = true;
+      drawPad(t, this.px(o.x), o.y, o.r, o.shape, turnOf(o), squash, dark);
     });
     // Keep redrawing while a pad is still springing back.
     this.padSpringing = squashing;

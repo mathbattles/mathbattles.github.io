@@ -215,7 +215,7 @@ export function encodeReplay(replay: Replay): string {
   const costs = Object.entries(config.energyCosts ?? {}).filter(([id, e]) => ABILITY_IDS.includes(id as AbilityId) && typeof e === 'number');
   // Version 7 adds asymptotes, the new map generator, mirrored maps and spawn cover.
   const coverCode = config.cover === 'most' ? 1 : config.cover === 'all' ? 2 : config.cover === 'none' ? 3 : 0;
-  w.byte((config.solidLines === false ? 1 : 0) | (costs.length ? 2 : 0) | (config.asymptotes === false ? 4 : 0) | (config.mapGen === 2 ? 8 : 0) | (config.mirror ? 16 : 0) | (coverCode << 5));
+  w.byte((config.solidLines === false ? 1 : 0) | (costs.length ? 2 : 0) | (config.asymptotes === false ? 4 : 0) | (config.mapGen === 2 ? 8 : 0) | (config.mirror ? 16 : 0) | (coverCode << 5) | (config.mapGen === 3 ? 0x80 : 0));
   if (costs.length) {
     w.byte(costs.length);
     for (const [id, e] of costs) {
@@ -304,7 +304,7 @@ function decodeV3(bytes: Uint8Array): Replay {
       const cover = (['most', 'all', 'none'] as const)[((rules >> 5) & 3) - 1];
       later = {
         ...(rules & 4 ? { asymptotes: false } : {}),
-        ...(rules & 8 ? { mapGen: 2 as const } : {}),
+        ...(rules & 0x80 ? { mapGen: 3 as const } : rules & 8 ? { mapGen: 2 as const } : {}),
         ...(rules & 16 ? { mirror: true } : {}),
         ...(cover ? { cover } : {}),
       };

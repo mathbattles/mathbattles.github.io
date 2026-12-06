@@ -449,7 +449,7 @@ describe('emotes and new maps', () => {
     const h = harness({ ranked: true, rankedPair: ['g:1', 'g:2'] });
     h.join('a', '1');
     h.join('b', '2');
-    expect(h.room.state!.config.mapGen).toBe(2);
+    expect(h.room.state!.config.mapGen).toBe(3);
     expect(h.room.state!.config.cover).toBe('all');
     expect(h.room.state!.config.mirror).toBe(true);
   });

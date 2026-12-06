@@ -1,4 +1,4 @@
-import { ABILITY_IDS, MAX_ENERGY, START_RATING, isAbilityId, type AbilityId } from '@mathbattles/sim';
+import { ABILITY_IDS, ACHIEVEMENTS, COSMETICS, EMOTE_IDS, MAX_ENERGY, START_RATING, isAbilityId, type AbilityId } from '@mathbattles/sim';
 
 /**
  * Admin tools: player lookup and edits, bans and mutes, the live room list, and game settings.
@@ -98,10 +98,30 @@ function log(db: D1Database, action: string, target: string, detail: unknown): D
 interface ProfileBits {
   sparks?: number;
   xp?: number;
+  seasonXp?: number;
   owned?: string[];
+  achievements?: string[];
   abilitiesOwned?: string[];
+  emotesOwned?: string[];
+  customTitles?: string[];
   updatedAt?: number;
 }
+
+/** What the owner can give a player. Every id is checked against the game's real lists. */
+interface Grant {
+  items?: unknown;
+  achievements?: unknown;
+  abilities?: unknown;
+  emotes?: unknown;
+  customTitle?: unknown;
+  sparks?: unknown;
+  xp?: unknown;
+  seasonXp?: unknown;
+}
+
+const ids = (v: unknown, allowed: readonly string[]): string[] => (Array.isArray(v) ? [...new Set(v.map(String).filter((x) => allowed.includes(x)))] : []);
+const amount = (v: unknown, max: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(max, Math.round(v))) : 0);
+const add = (list: string[] | undefined, more: string[]) => [...new Set([...(list ?? []), ...more])];
 
 /** Handles /api/admin/players, /sanctions, /live, /rooms, /settings and /log. Returns null for other paths. */
 export async function handleAdminTools(ctx: AdminContext): Promise<Response | null> {
@@ -177,6 +197,40 @@ export async function handleAdminTools(ctx: AdminContext): Promise<Response | nu
           log(db, 'addSparks', uid, { change }),
         ]);
         return json({ ok: true, sparks: p.sparks });
+      }
+      if (b?.action === 'grant') {
+        // Gifts go into the player's saved progress with a newer timestamp, so their devices take them
+        // the next time they sync. Lists only ever grow, so nothing the player owns is lost.
+        const g = (b as unknown as { grant?: Grant }).grant ?? {};
+        const items = ids(g.items, COSMETICS.map((c) => c.id));
+        const achievements = ids(g.achievements, ACHIEVEMENTS.map((a) => a.id));
+        const abilities = ids(g.abilities, [...ABILITY_IDS]);
+        const emotes = ids(g.emotes, [...EMOTE_IDS]);
+        const title = typeof g.customTitle === 'string' ? g.customTitle.replace(/\s+/g, ' ').trim().slice(0, 32) : '';
+        const sparks = amount(g.sparks, 1_000_000);
+        const xp = amount(g.xp, 10_000_000);
+        const seasonXp = amount(g.seasonXp, 10_000_000);
+        if (!items.length && !achievements.length && !abilities.length && !emotes.length && !title && !sparks && !xp && !seasonXp) {
+          return json({ error: 'Choose something to give.' }, 400);
+        }
+        const row = await db.prepare('SELECT profile FROM players WHERE uid = ?').bind(uid).first<{ profile: string | null }>();
+        let p: ProfileBits & { gifts?: unknown[] } = {};
+        try {
+          p = row?.profile ? (JSON.parse(row.profile) as ProfileBits) : {};
+        } catch {
+          p = {};
+        }
+        // The gift waits in the player's saved progress; their game applies it once, the next time
+        // it syncs, so it can't be lost to a save made at the same moment on another device.
+        const gift = { id: crypto.randomUUID(), at: now, items, achievements, abilities, emotes, ...(title ? { title } : {}), sparks, xp, seasonXp };
+        p.gifts = [...(Array.isArray(p.gifts) ? p.gifts : []), gift].slice(-100);
+        p.updatedAt ??= 0;
+        await db.batch([
+          db.prepare('INSERT INTO players (uid, name, rating, profile, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (uid) DO UPDATE SET profile = excluded.profile')
+            .bind(uid, exists.display, START_RATING, JSON.stringify(p), now),
+          log(db, 'grant', uid, gift),
+        ]);
+        return json({ ok: true, name: exists.display });
       }
       return json({ error: 'Unknown action.' }, 400);
     }
