@@ -43,7 +43,7 @@ jobs:
       - run: npm run migrate:local -w @mathbattles/server
       # Tests that create real accounts run by hand against the live site, not on every push.
       - run: npx playwright test --grep-invert "account|ranked|username"
-      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: apps/client/dist
 
